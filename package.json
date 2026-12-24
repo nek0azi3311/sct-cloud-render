@@ -1,0 +1,1 @@
+{"description":"Scratch Splatoon X/T 向け自前クラウド変数サーバー（Render試作、依存なし）","engines":{"node":">=18"},"name":"sct-cloud-render","private":true,"scripts":{"start":"node server.js","test":"node test.js"},"version":"0.1.0"}

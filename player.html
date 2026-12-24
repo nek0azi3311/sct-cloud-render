@@ -1,0 +1,157 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>SCT Cloud Player（自前クラウド避難先）</title>
+<style>
+  body { margin: 0; background: #111; color: #eee; font-family: sans-serif; }
+  #bar { padding: 8px; display: flex; flex-wrap: wrap; gap: 8px; align-items: center; background: #1c1c1c; }
+  #bar label { font-size: 13px; }
+  #bar input { padding: 4px 6px; border-radius: 4px; border: 1px solid #555; background: #222; color: #eee; }
+  #bar button { padding: 5px 12px; border-radius: 4px; border: 1px solid #666; background: #2a2a2a; color: #eee; cursor: pointer; }
+  #bar button:disabled { opacity: .45; cursor: default; }
+  #status { font-size: 13px; color: #9fd; }
+  #note { padding: 6px 8px; font-size: 12px; color: #aaa; background: #181818; }
+  #stage { position: relative; width: 100%; height: calc(100vh - 96px); background: #000; }
+  #stage canvas { display: block; margin: 0 auto; }
+</style>
+<script src="https://unpkg.com/@turbowarp/scaffolding@0.4.0/dist/scaffolding-min.js"></script>
+</head>
+<body>
+<div id="bar">
+  <label>プロジェクトID <input id="pid" size="12" value="925098639"></label>
+  <label>ユーザー名 <input id="username" size="16" maxlength="20" placeholder="英数字 - _ のみ"></label>
+  <button id="start">接続して開始</button>
+  <button id="flag" disabled>▶ 旗</button>
+  <button id="stop" disabled>■ 停止</button>
+  <span id="status">未接続</span>
+</div>
+<div id="note">
+  公式Scratch / TurboWarp の部屋とは別の、自前クラウドサーバーの部屋に接続します。
+  ユーザー名は自己申告で、認証はありません。サーバーはIPアドレスやパケット内容を記録しません。
+  プロジェクトやユーザー名を変えるときはページを再読み込みしてください。
+</div>
+<div id="stage"></div>
+<script>
+(function () {
+  'use strict';
+  var pidEl = document.getElementById('pid');
+  var nameEl = document.getElementById('username');
+  var startBtn = document.getElementById('start');
+  var flagBtn = document.getElementById('flag');
+  var stopBtn = document.getElementById('stop');
+  var statusEl = document.getElementById('status');
+
+  try {
+    var savedPid = localStorage.getItem('sct-cloud-pid');
+    var savedName = localStorage.getItem('sct-cloud-username');
+    if (savedPid) pidEl.value = savedPid;
+    if (savedName) nameEl.value = savedName;
+  } catch (e) { /* localStorage不可でも続行 */ }
+
+  function setStatus(text) { statusEl.textContent = text; }
+
+  /* project_token 取得（bookmarklet.js と同じ方式）。
+     api.scratch.mit.edu を試し、ダメなら trampoline 経由にフォールバック。 */
+  async function fetchProject(pid) {
+    var token = null;
+    var metaUrls = [
+      'https://api.scratch.mit.edu/projects/' + pid,
+      'https://trampoline.turbowarp.org/api/projects/' + pid
+    ];
+    for (var i = 0; i < metaUrls.length && !token; i++) {
+      try {
+        var metaRes = await fetch(metaUrls[i]);
+        if (metaRes.ok) {
+          var meta = await metaRes.json();
+          token = meta.project_token || null;
+        }
+      } catch (e) { /* 次の候補へ */ }
+    }
+    if (!token) throw new Error('project_tokenを取得できませんでした（非公開・存在しない・通信ブロックの可能性）');
+    var url = 'https://projects.scratch.mit.edu/' + pid + '?token=' + encodeURIComponent(token);
+    var projectRes = await fetch(url);
+    if (!projectRes.ok) throw new Error('プロジェクト取得失敗 HTTP ' + projectRes.status);
+    var data = await projectRes.arrayBuffer();
+    var head = new TextDecoder().decode(data.slice(0, 16)).trimStart();
+    if (head.startsWith('<')) throw new Error('プロジェクトの代わりにXML/HTMLが返りました（token期限切れ・取得拒否の可能性）');
+    return data;
+  }
+
+  startBtn.onclick = async function () {
+    var pid = pidEl.value.trim();
+    var name = nameEl.value.trim();
+    if (!/^\d+$/.test(pid)) { setStatus('プロジェクトIDが不正です'); return; }
+    if (!/^[A-Za-z0-9_-]{1,20}$/.test(name)) {
+      setStatus('ユーザー名は英数字・-・_ のみ、20文字以内で入れてください');
+      return;
+    }
+    if (typeof Scaffolding === 'undefined') {
+      setStatus('scaffoldingの読み込みに失敗しました（CDNブロックの可能性）');
+      return;
+    }
+    startBtn.disabled = true;
+    pidEl.disabled = true;
+    nameEl.disabled = true;
+    try {
+      try {
+        localStorage.setItem('sct-cloud-pid', pid);
+        localStorage.setItem('sct-cloud-username', name);
+      } catch (e) { /* 保存できなくても続行 */ }
+
+      setStatus('プロジェクト取得中…');
+      var data = await fetchProject(pid);
+
+      var sc = new Scaffolding.Scaffolding();
+      sc.width = 480; sc.height = 360; sc.resizeMode = 'preserve-ratio';
+      sc.editableLists = false; sc.shouldConnectPeripherals = false;
+      sc.setup();
+      sc.appendTo(document.getElementById('stage'));
+      var AT = sc.storage.AssetType;
+      sc.storage.addWebStore([AT.ImageVector, AT.ImageBitmap, AT.Sound],
+        function (a) { return 'https://assets.scratch.mit.edu/internalapi/asset/' + a.assetId + '.' + a.dataFormat + '/get/'; });
+      sc.setUsername(name);
+
+      /* 接続先は同一オリジン。https なら wss、http なら ws を自動判定。 */
+      var proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
+      var cloudUrl = proto + '//' + location.host;
+      var cloud = new Scaffolding.CloudVariables.WebSocketProvider(cloudUrl, pid);
+
+      var received = 0;
+      var origOpen = cloud.onopen.bind(cloud);
+      var origClose = cloud.onclose.bind(cloud);
+      var origError = cloud.onerror.bind(cloud);
+      var origMessage = cloud.onmessage.bind(cloud);
+      cloud.onopen = function () { setStatus('接続OK 受信' + received); origOpen(); };
+      cloud.onmessage = function (e) {
+        received += String(e.data).split('\n').filter(Boolean).length;
+        setStatus('接続OK 受信' + received);
+        origMessage(e);
+      };
+      cloud.onerror = function (e) { setStatus('接続エラー（サーバー起動待ちの可能性）'); origError(e); };
+      cloud.onclose = function (e) {
+        setStatus('切断 code=' + (e ? e.code : '?') + ' 受信' + received);
+        origClose(e);
+      };
+      sc.addCloudProvider(cloud);
+
+      setStatus('読み込み中…');
+      await sc.loadProject(data);
+      sc.start();
+      flagBtn.disabled = false;
+      stopBtn.disabled = false;
+      flagBtn.onclick = function () { sc.vm.greenFlag(); };
+      stopBtn.onclick = function () { sc.vm.stopAll(); };
+      setStatus('開始（接続待ち）');
+    } catch (e) {
+      setStatus('失敗: ' + (e && e.message ? e.message : e));
+      startBtn.disabled = false;
+      pidEl.disabled = false;
+      nameEl.disabled = false;
+    }
+  };
+})();
+</script>
+</body>
+</html>
