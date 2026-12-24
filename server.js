@@ -4,19 +4,19 @@
  * WebSocketプロトコル（handshake / set / create、改行区切りJSON）を
  * 依存なしNodeで実装する。土台はローカル検証用サーバー
  * (ratesbot-analysis/local-verify-2026-12-23/server.js) で、
- * 公開運用向けに以下の硬化を足した試作レベル:
- *   - handshake必須、project_id / username の形式・長さ制限
- *   - 変数名ホワイトリスト（ゲームの10変数のみ）
- *   - 値は数字列（マイナス・小数点許容）のみ、最大256桁
- *   - 接続ごとの送信レート制限（超過分は破棄、極端な連打は切断）
- *   - 部屋あたり接続上限、部屋数上限、フレームサイズ上限
- *   - ☁1〜8 のパケットは接続ごとに最初のプレイヤーID（先頭4桁）に固定。
- *     違うIDのパケットは破棄する（なりすまし・仮想プレイヤー量産の防止）。
- *     正規プレイヤーが再接続すれば新しい接続として扱われる。
- *     ※同じ接続のまま旗を押し直してIDが変わった場合は破棄され続けるので、
- *       そのときはページ再読み込みが必要（READMEの未確認・制限事項参照）。
- *   - 100msバッファで変数ごとの最新値のみ配信。送信者には送り返さない。
- *     接続時（handshake時）に現在値を catch-up 送信する。
+ * 方針: TurboWarp互換を原則とし、挙動は変えない。制限値はTurboWarp
+ * クラウドに合わせる（値100,000文字、部屋あたり変数128個・接続256、
+ * ペイロード1MB、送信レート制限なし）。
+ * 対策は次の2点だけ:
+ *   - 仮想プレイヤー量産防止: 1接続で同時に名乗れるプレイヤーIDは1つだけ
+ *   - 他人なりすまし防止: 部屋全体でプレイヤーIDの所有を管理し、別の接続が
+ *     所有中のIDのパケットは破棄する。未所有のIDへは所有を切り替えて許可
+ *     （旗押し直しでIDが変わる正規ケースを通す）。切断で所有は解放。
+ *   ID判定は ☁1〜8 かつ100桁以上の数字列（ゲームパケットらしい値）のとき
+ *   だけ行う。それ以外は判定なしで通し、通常のクラウド変数利用は変えない。
+ *   判定で破棄しても切断はしない。
+ *   - 100msバッファで変数ごとの最新値のみ配信（TurboWarp互換）。
+ *     送信者には送り返さない。接続時に現在値を catch-up 送信する。
  *
  * ログ方針（重要）:
  *   ログは起動時と接続数の増減のみ。IPアドレス、ユーザー名、部屋ID、
@@ -36,33 +36,28 @@ const http = require('http'), crypto = require('crypto'), fs = require('fs'), pa
 
 /* ===== 制限値（READMEの表と合わせること） ===== */
 const PORT = Number(process.env.PORT || 10000);
-const MAX_FRAME_BYTES = 16384;      // 1フレーム（断片合計も）の上限
-const MAX_ROOMS = 100;              // 部屋数上限
-const MAX_CLIENTS_PER_ROOM = 60;    // 部屋あたり接続上限
-const MAX_CLIENTS_TOTAL = 300;      // 全体接続上限
-const HANDSHAKE_TIMEOUT_MS = 10000; // handshake待ち上限
-const RATE_LIMIT_PER_SEC = 20;      // 接続ごとの set/create 受付上限（回/秒）
-const RATE_DISCONNECT_PER_SEC = 100;// これを超える連打は切断
-const SPECIAL_RATE_PER_SEC = 5;     // Records / LatestVersion の受付上限（回/秒）
-const ID_MISMATCH_DISCONNECT = 200; // ID不一致の累計がこれを超えたら切断
+const MAX_FRAME_BYTES = 1024 * 1024; // 1フレーム（断片合計も）の上限 = 1MB
+const MAX_ROOMS = 16384;             // 部屋数上限
+const MAX_CLIENTS_PER_ROOM = 256;    // 部屋あたり接続上限
+const MAX_CLIENTS_TOTAL = 4096;      // 全体接続上限（サーバー保護のみ）
+const MAX_VARS_PER_ROOM = 128;       // 部屋あたり変数上限（超過時は最古を追い出す）
+const MAX_VALUE_LENGTH = 100000;     // 値の最大文字数
+const HANDSHAKE_TIMEOUT_MS = 10000;  // handshake待ち上限
+const PACKET_MIN_LENGTH = 100;       // ID判定するパケットらしい値の最小桁数
 const EMPTY_ROOM_TTL_MS = 30 * 60 * 1000; // 無人部屋の保持時間
 const DELIVERY_INTERVAL_MS = 100;   // 最新値配信の間隔
 
-/* ゲームが使うクラウド変数はこの10個だけ。それ以外は破棄する。 */
-const ALLOWED_VARS = new Set([
-  '☁ 1', '☁ 2', '☁ 3', '☁ 4', '☁ 5', '☁ 6', '☁ 7', '☁ 8',
-  '☁ LatestVersion', '☁ Records',
-]);
+/* ID所有判定の対象はゲームのパケット用チャンネル ☁1〜8 だけ。 */
 const PACKET_VARS = new Set(['☁ 1', '☁ 2', '☁ 3', '☁ 4', '☁ 5', '☁ 6', '☁ 7', '☁ 8']);
 
 /* 集計カウンタ。/stats に出すのはこれと接続数・部屋数だけ。 */
 const stats = {
   startedAt: new Date().toISOString(),
   accepted: 0, delivered: 0, coalesced: 0,
-  dropped: { whitelist: 0, value: 0, rate: 0, idMismatch: 0, protocol: 0 },
-  disconnects: { rate: 0, idMismatch: 0, protocol: 0 },
+  dropped: { value: 0, idOwned: 0, protocol: 0 },
+  disconnects: { protocol: 0 },
 };
-const rooms = new Map(); // roomId -> { vars:Map, clients:Set, dirty:Map, emptySince:number|null }
+const rooms = new Map(); // roomId -> { vars:Map, clients:Set, dirty:Map, owners:Map(id->client), emptySince }
 let totalClients = 0;
 
 /* ===== WebSocket フレーム送信 ===== */
@@ -83,17 +78,19 @@ function closeWith(sock, code) {
 
 /* ===== 検証ヘルパー ===== */
 function validProjectId(v) {
-  return (typeof v === 'string' || typeof v === 'number') && /^[A-Za-z0-9_-]{1,64}$/.test(String(v));
+  // 制御文字なし・空でないことだけ見る（TurboWarpは部屋名として扱う）。
+  return (typeof v === 'string' || typeof v === 'number')
+    && String(v).length >= 1 && String(v).length <= 256
+    && !/[\u0000-\u001f\u007f]/.test(String(v));
 }
 function validUsername(v) {
-  // 制御文字なし、1〜32文字。表示名は自己申告（認証は無い）。
-  return typeof v === 'string' && v.trim().length >= 1 && v.length <= 32 && !/[\u0000-\u001f\u007f]/.test(v);
+  // 制御文字なしだけ見る。表示名は自己申告（認証は無い）。
+  return typeof v === 'string' && v.length <= 256 && !/[\u0000-\u001f\u007f]/.test(v);
 }
 function validValue(v) {
   if (typeof v !== 'string' && typeof v !== 'number') return null;
   const s = String(v);
-  if (s.length > 256) return null;
-  if (!/^-?\d+(\.\d+)?$/.test(s)) return null;
+  if (s.length > MAX_VALUE_LENGTH) return null;
   return s;
 }
 
@@ -138,11 +135,7 @@ srv.on('upgrade', (req, sock) => {
   sock.setNoDelay(true);
 
   totalClients++;
-  const c = {
-    sock, room: null, user: null, pinnedId: null, idMismatch: 0,
-    windowStart: Date.now(), windowCount: 0, specialWindowStart: Date.now(), specialCount: 0,
-    closed: false,
-  };
+  const c = { sock, room: null, user: null, ownedId: null, closed: false };
   console.log('clients', totalClients);
 
   const handshakeTimer = setTimeout(() => {
@@ -158,6 +151,9 @@ srv.on('upgrade', (req, sock) => {
     totalClients--;
     if (c.room && rooms.has(c.room)) {
       const r = rooms.get(c.room);
+      // 切断でプレイヤーIDの所有を解放する
+      if (c.ownedId !== null && r.owners.get(c.ownedId) === c) r.owners.delete(c.ownedId);
+      c.ownedId = null;
       r.clients.delete(c);
       if (r.clients.size === 0) r.emptySince = Date.now();
     }
@@ -173,13 +169,13 @@ srv.on('upgrade', (req, sock) => {
     let r = rooms.get(roomId);
     if (!r) {
       if (rooms.size >= MAX_ROOMS) { stats.disconnects.protocol++; closeWith(sock, 4003); return; }
-      r = { vars: new Map(), clients: new Set(), dirty: new Map(), emptySince: null };
+      r = { vars: new Map(), clients: new Set(), dirty: new Map(), owners: new Map(), emptySince: null };
       rooms.set(roomId, r);
     }
     if (r.clients.size >= MAX_CLIENTS_PER_ROOM) {
       stats.disconnects.protocol++; closeWith(sock, 4003); return;
     }
-    c.room = roomId; c.user = o.user.trim();
+    c.room = roomId; c.user = o.user;
     r.clients.add(c);
     r.emptySince = null;
     clearTimeout(handshakeTimer);
@@ -191,44 +187,53 @@ srv.on('upgrade', (req, sock) => {
     if (!c.room) { // handshake前の書き込みはプロトコル違反として切断
       stats.disconnects.protocol++; closeWith(sock, 4002); return;
     }
-    // レート制限（1秒ウィンドウ）。受付上限超は破棄、極端な連打は切断。
-    const now = Date.now();
-    if (now - c.windowStart >= 1000) { c.windowStart = now; c.windowCount = 0; }
-    c.windowCount++;
-    if (c.windowCount > RATE_DISCONNECT_PER_SEC) {
-      stats.disconnects.rate++; closeWith(sock, 4008); return;
+    if (typeof o.name !== 'string' || o.name.length === 0 || o.name.length > 256) {
+      stats.dropped.value++; return;
     }
-    if (c.windowCount > RATE_LIMIT_PER_SEC) { stats.dropped.rate++; return; }
-
-    if (!ALLOWED_VARS.has(o.name)) { stats.dropped.whitelist++; return; }
     const value = validValue(o.value);
     if (value === null) { stats.dropped.value++; return; }
 
-    if (PACKET_VARS.has(o.name)) {
-      // パケット先頭4桁 = プレイヤーID。接続ごとに最初に来たIDへ固定する。
-      const id = value.slice(0, 4);
-      if (!/^\d{4}$/.test(id)) { stats.dropped.value++; return; }
-      if (c.pinnedId === null) c.pinnedId = id;
-      else if (c.pinnedId !== id) {
-        stats.dropped.idMismatch++;
-        if (++c.idMismatch > ID_MISMATCH_DISCONNECT) {
-          stats.disconnects.idMismatch++; closeWith(sock, 4008);
-        }
-        return;
-      }
-    } else {
-      // Records / LatestVersion はゲーム仕様上だれでも書けてしまう。
-      // せめて連打だけは強めに制限する。
-      if (now - c.specialWindowStart >= 1000) { c.specialWindowStart = now; c.specialCount = 0; }
-      if (++c.specialCount > SPECIAL_RATE_PER_SEC) { stats.dropped.rate++; return; }
-    }
-
     const r = rooms.get(c.room);
     if (!r) return;
+
+    // ID所有判定: ☁1〜8 かつ100桁以上の数字列（ゲームパケット）のときだけ。
+    if (PACKET_VARS.has(o.name) && value.length >= PACKET_MIN_LENGTH && /^\d+$/.test(value)) {
+      const id = value.slice(0, 4);
+      const owner = r.owners.get(id);
+      if (owner && owner !== c) {
+        // 他の接続が所有中のID = なりすましとして破棄（切断はしない）
+        stats.dropped.idOwned++;
+        return;
+      }
+      if (c.ownedId !== id) {
+        // 未所有IDへの切替を許可（旗押し直し等）。古い所有は解放する。
+        // これにより1接続が同時に名乗れるIDは常に1つだけになる。
+        if (c.ownedId !== null && r.owners.get(c.ownedId) === c) r.owners.delete(c.ownedId);
+        r.owners.set(id, c);
+        c.ownedId = id;
+      }
+    }
+
+    if (!r.vars.has(o.name)) {
+      // 変数上限超過時は最古（作成順）の変数を追い出す（TurboWarp方式）
+      while (r.vars.size >= MAX_VARS_PER_ROOM) {
+        const oldest = r.vars.keys().next().value;
+        r.vars.delete(oldest);
+        r.dirty.delete(oldest);
+      }
+    }
     r.vars.set(o.name, value);
     if (r.dirty.has(o.name)) stats.coalesced++;
     r.dirty.set(o.name, { value, from: c });
     stats.accepted++;
+  }
+
+  function handleDelete(o) {
+    if (!c.room || typeof o.name !== 'string') return;
+    const r = rooms.get(c.room);
+    if (!r) return;
+    r.vars.delete(o.name);
+    r.dirty.delete(o.name);
   }
 
   function handleMessage(text) {
@@ -239,7 +244,8 @@ srv.on('upgrade', (req, sock) => {
       if (!o || typeof o !== 'object') { stats.dropped.protocol++; continue; }
       if (o.method === 'handshake') handleHandshake(o);
       else if (o.method === 'set' || o.method === 'create') handleSet(o);
-      else stats.dropped.protocol++; // delete / rename 等は受け付けない
+      else if (o.method === 'delete') handleDelete(o);
+      else stats.dropped.protocol++;
       if (c.closed) return;
     }
   }

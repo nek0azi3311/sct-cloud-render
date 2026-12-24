@@ -4,13 +4,14 @@
  * 起動して接続し、以下を確認する:
  *   1. GET /health
  *   2. handshake -> set -> 他クライアントが受信（送信者には返らない）
- *   3. ホワイトリスト外の変数は破棄される
- *   4. ID固定: 違うプレイヤーIDのパケットは破棄される
- *   5. 数字列でない値は破棄される
- *   6. レート制限: 秒20回超の送信は破棄される（/stats のカウンタで確認）
- *   7. catch-up: 後から入ったクライアントに現在値が届く
- *   8. /stats にユーザー名が含まれない
- *
+ *   3. ホワイトリスト外の変数・10,000文字の値が通る（TurboWarp互換）
+ *   4. レート制限なし: 連打が全部受付される
+ *   5. 他人の所有IDパケットは破棄される
+ *   6. 未所有IDへの切替（旗押し直し相当）が通る
+ *   7. 短い値・通常変数はID判定なしで通る
+ *   8. 切断後にIDが解放され、別接続がそのIDを使える
+ *   9. catch-up: 後から入ったクライアントに現在値が届く
+ *  10. /stats にユーザー名が含まれない *
  * 使い方: node test.js   （全PASSで終了コード0）
  */
 'use strict';
@@ -93,53 +94,80 @@ async function main() {
     check('送信者には送り返されない',
       !a.messages.some(m => m.name === '☁ 1' && m.value === packet1));
 
-    // 3. ホワイトリスト外変数は破棄
-    const beforeWhitelist = b.messages.length;
-    sendSet(a, '☁ evil', '12345');
-    await sleep(350);
-    check('ホワイトリスト外の変数は破棄',
-      !b.messages.slice(beforeWhitelist).some(m => m.name === '☁ evil'));
+    // 3. ホワイトリスト外変数・10,000文字の値が通る
+    const longValue = 'x'.repeat(10000);
+    sendSet(a, '☁ evil', longValue);
+    const gotLong = await waitFor(
+      () => b.messages.some(m => m.name === '☁ evil' && m.value === longValue), 2000);
+    check('ホワイトリスト外変数・10,000文字の値が通る', gotLong);
 
-    // 4. ID固定: 違うID（9999）のパケットは破棄
-    const packetOtherId = '9999' + '1'.repeat(209);
-    sendSet(a, '☁ 2', packetOtherId);
-    await sleep(350);
-    check('違うプレイヤーIDのパケットは破棄',
-      !b.messages.some(m => m.value === packetOtherId));
-
-    // 同じIDなら別チャンネルでも通る
-    const packet2 = '1234' + '2'.repeat(209);
-    sendSet(a, '☁ 2', packet2);
-    const gotB2 = await waitFor(
-      () => b.messages.some(m => m.name === '☁ 2' && m.value === packet2), 2000);
-    check('同じIDのパケットは通る', gotB2);
-
-    // 5. 数字列でない値は破棄
-    sendSet(a, '☁ 3', 'hello');
-    await sleep(350);
-    check('数字列でない値は破棄', !b.messages.some(m => m.name === '☁ 3'));
-
-    // 6. レート制限: 新しい接続から60回連打 -> 破棄カウンタが増える
+    // 4. レート制限なし: 60回連打が全部受付される（acceptedカウンタで確認）
     const statsBefore = await (await fetch('http://127.0.0.1:' + port + '/stats')).json();
-    const c = await connect(port, room, 'carol-test');
-    await sleep(150);
     for (let i = 0; i < 60; i++) {
-      sendSet(c, '☁ 4', '5555' + String(i).padStart(4, '0') + '0'.repeat(205));
+      sendSet(a, '☁ 4', '1234' + String(i).padStart(4, '0') + '0'.repeat(205));
     }
     await sleep(400);
     const statsAfter = await (await fetch('http://127.0.0.1:' + port + '/stats')).json();
-    check('レート制限で超過分が破棄される',
-      statsAfter.dropped.rate > statsBefore.dropped.rate,
-      'before=' + statsBefore.dropped.rate + ' after=' + statsAfter.dropped.rate);
-    check('連打でも切断はされない（60回 < 切断閾値100回/秒）', !c.closed);
+    check('レート制限なしで連打60回が全部受付される',
+      statsAfter.accepted - statsBefore.accepted >= 60,
+      'delta=' + (statsAfter.accepted - statsBefore.accepted));
+    check('連打でも切断されない', !a.closed);
 
-    // 7. catch-up: 後から入ったクライアントに現在値が届く
+    // 5. 他人の所有ID（1234はaが所有）パケットをbが送ると破棄される
+    const impersonate = '1234' + '9'.repeat(209);
+    sendSet(b, '☁ 2', impersonate);
+    await sleep(350);
+    check('他人の所有IDパケットは破棄される',
+      !a.messages.some(m => m.value === impersonate));
+
+    // 6. 未所有IDへの切替が通る（b: 9999 -> 8888 と旗押し直し相当）
+    const packet9999 = '9999' + '1'.repeat(209);
+    sendSet(b, '☁ 2', packet9999);
+    const got9999 = await waitFor(
+      () => a.messages.some(m => m.value === packet9999), 2000);
+    check('未所有IDのパケットは通る', got9999);
+    const packet8888 = '8888' + '2'.repeat(209);
+    sendSet(b, '☁ 2', packet8888);
+    const got8888 = await waitFor(
+      () => a.messages.some(m => m.value === packet8888), 2000);
+    check('未所有IDへの切替が通る', got8888);
+    // 切替後は9999を手放しているので、aが9999を使える（1接続1ID）
+    const packet9999byA = '9999' + '3'.repeat(209);
+    // aは1234を所有中。9999へ切り替えると1234は解放される点に注意し、
+    // ここでは確認用に別接続cを使う
+    const c = await connect(port, room, 'carol-test');
+    await sleep(150);
+    sendSet(c, '☁ 3', packet9999byA);
+    const got9999c = await waitFor(
+      () => a.messages.some(m => m.value === packet9999byA), 2000);
+    check('手放されたIDは別接続が使える（1接続1ID）', got9999c);
+
+    // 7. 短い値・通常変数はID判定なしで通る
+    sendSet(b, '☁ 1', '12345');
+    const gotShort = await waitFor(
+      () => a.messages.some(m => m.name === '☁ 1' && m.value === '12345'), 2000);
+    check('短い値はID判定なしで通る', gotShort);
+    sendSet(b, '☁ Records', 'hello-records');
+    const gotRecords = await waitFor(
+      () => a.messages.some(m => m.name === '☁ Records' && m.value === 'hello-records'), 2000);
+    check('Records等の通常変数は判定なしで通る', gotRecords);
+
+    // 8. 切断後にIDが解放される（a切断 -> bが1234を使える）
+    a.ws.close();
+    await sleep(400);
+    const packet1234byB = '1234' + '7'.repeat(209);
+    sendSet(b, '☁ 5', packet1234byB);
+    const got1234 = await waitFor(
+      () => c.messages.some(m => m.value === packet1234byB), 2000);
+    check('切断後に解放されたIDを別接続が使える', got1234);
+
+    // 9. catch-up: 後から入ったクライアントに現在値が届く
     const d = await connect(port, room, 'dave-test');
     const gotCatchUp = await waitFor(
-      () => d.messages.some(m => m.name === '☁ 1' && m.value === packet1), 2000);
+      () => d.messages.some(m => m.name === '☁ evil' && m.value === longValue), 2000);
     check('catch-up で現在値が届く', gotCatchUp);
 
-    // 8. /stats にユーザー名が含まれない
+    // 10. /stats にユーザー名が含まれない
     const statsText = JSON.stringify(statsAfter);
     check('/stats にユーザー名が含まれない',
       !statsText.includes('alice-test') && !statsText.includes('bob-test'));
