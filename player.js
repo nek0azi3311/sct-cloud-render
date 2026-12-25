@@ -34,7 +34,7 @@
   /* ---------- 設定の読み書き ---------- */
   var DEFAULT_SETTINGS = {
     pid: '', username: '', cloud: 'turbowarp', customUrl: '',
-    fps: 30, interpolation: false, turbo: false, hqpen: false, large: false, volume: 100, theme: 'light', accent: '#ff4c4c', showFps: true,
+    fps: 30, migFps30: false, interpolation: false, turbo: false, hqpen: false, large: false, volume: 100, theme: 'light', accent: '#ff4c4c', showFps: true,
     compiler: true, warpTimer: false, migCompilerOff: false, migCompilerOn2: false, infiniteClones: false, miscLimits: false, fencing: false, migLimitsOff: false, lite: true
   };
   function loadSettings() {
@@ -49,6 +49,8 @@
            旧既定で保存されたオンを一度だけオフに戻す。以後は本人の切替を尊重。 */
         if (!s.migCompilerOff) { s.compiler = false; s.warpTimer = false; s.migCompilerOff = true; }
         if (!s.migLimitsOff) { s.miscLimits = false; s.fencing = false; s.migLimitsOff = true; }
+        /* ステージ自体が30fps動作のため、保存済みFPSを一度だけ30に戻す */
+        if (!s.migFps30) { s.fps = 30; s.migFps30 = true; }
         /* 方針変更（2026-12-25）: コンパイラだけ既定オンに戻す。一度だけオンへ移行し、
            以後は本人の切替を尊重。Warpタイマー/フェンシング/その他の制限は既定オフのまま。 */
         if (!s.migCompilerOn2) { s.compiler = true; s.migCompilerOn2 = true; }
