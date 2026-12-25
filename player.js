@@ -5,7 +5,7 @@
  * 同じ本体を読み込む。
  *
  * 見た目は TurboWarp のプレイヤーページ（赤いメニューバー、ステージ上の
- * 旗/停止/全画面、Advanced Settings 風の設定モーダル）を参照して
+ * 旗/停止/全画面、高度な設定 風の設定モーダル）を参照して
  * 自前コードで再現したもの。TurboWarp のコード・画像・ロゴは使っていない
  * （ロゴは文字ベースの "SCT" 代替）。
  *
@@ -32,11 +32,14 @@
   var STORE_KEY = 'sct-player-settings-v1';
 
   /* ---------- 設定の読み書き ---------- */
+  var DEFAULT_SETTINGS = {
+    pid: '', username: '', cloud: 'turbowarp', customUrl: '',
+    fps: 30, interpolation: false, turbo: false, hqpen: false, large: false, volume: 100, theme: 'light', accent: '#ff4c4c', showFps: true,
+    compiler: true, warpTimer: true, infiniteClones: false, miscLimits: true, fencing: true
+  };
   function loadSettings() {
-    var s = {
-      pid: '', username: '', cloud: 'turbowarp', customUrl: '',
-      fps: 30, interpolation: false, turbo: false, hqpen: false, large: false, volume: 100, theme: 'light', accent: '#ff4c4c', showFps: true
-    };
+    var s = {};
+    for (var dk in DEFAULT_SETTINGS) s[dk] = DEFAULT_SETTINGS[dk];
     try {
       var raw = localStorage.getItem(STORE_KEY);
       if (raw) {
@@ -114,7 +117,7 @@
     'gap:14px;background:var(--sct-overlay);text-align:center;padding:20px;z-index:5}',
     '#sct-overlay .big{font-size:18px;font-weight:700;color:var(--sct-text)}',
     '#sct-overlay .sub{font-size:13px;color:var(--sct-muted);max-width:520px;line-height:1.6}',
-    '#sct-startbtn{background:#4cbf56;color:#fff;border:0;font-size:16px;font-weight:700;',
+    '#sct-startbtn{display:flex;align-items:center;gap:8px;background:#4cbf56;color:#fff;border:0;font-size:16px;font-weight:700;',
     'padding:12px 34px;border-radius:10px;cursor:pointer;box-shadow:0 2px 6px rgba(76,191,86,.4)}',
     '#sct-startbtn:hover{background:#43a94c}',
     /* ステージ下の情報行 */
@@ -144,7 +147,7 @@
     '.sct-switch input:checked + .track{background:#4cbf56}',
     '.sct-switch input:checked + .track:after{left:23px}',
     '#sct-modal-foot{padding:12px 20px;border-top:1px solid var(--sct-border);display:flex;gap:10px;align-items:center}',
-    '#sct-apply{background:#4c97ff;color:#fff;border:0;font-weight:700;font-size:14px;padding:9px 22px;border-radius:8px;cursor:pointer}',
+    '#sct-apply{white-space:nowrap;background:#4c97ff;color:#fff;border:0;font-weight:700;font-size:14px;padding:9px 22px;border-radius:8px;cursor:pointer}',
     '#sct-apply:hover{background:#3d84e0}',
     '#sct-modal-note{font-size:12px;color:var(--sct-muted);line-height:1.5}',
     '#sct-fps{font-size:12px;color:var(--sct-muted);font-variant-numeric:tabular-nums;min-width:52px}',
@@ -152,11 +155,32 @@
     '.sct-swatches{display:flex;gap:8px;align-items:center}',
     '.sct-swatch{width:26px;height:26px;border-radius:50%;border:2px solid transparent;cursor:pointer;padding:0}',
     '.sct-swatch.sel{border-color:var(--sct-text)}',
+    '#sct-reset{white-space:nowrap;background:none;border:1px solid var(--sct-border);color:var(--sct-text);font-weight:600;font-size:13px;padding:8px 14px;border-radius:8px;cursor:pointer}',
+    '#sct-overlay-bg{position:absolute;inset:-24px;background-size:cover;background-position:center;filter:blur(18px);opacity:.45;z-index:-1;display:none}',
+    '#sct-overlay-author{font-size:13px;color:var(--sct-muted);margin-top:-8px}',
+    '#sct-info-bg{position:fixed;inset:0;background:rgba(0,0,0,.45);z-index:2147483647;display:none;align-items:flex-start;justify-content:center;overflow:auto;padding:36px 12px}',
+    '#sct-info{background:var(--sct-panel);color:var(--sct-text);border-radius:12px;width:min(560px,94vw);box-shadow:0 8px 32px rgba(0,0,0,.3);overflow:hidden}',
+    '#sct-info-head{background:var(--sct-accent);color:#fff;padding:14px 20px;display:flex;align-items:center}',
+    '#sct-info-head .t{font-size:17px;font-weight:700}',
+    '#sct-info-close{margin-left:auto;background:none;border:0;color:#fff;font-size:20px;cursor:pointer;line-height:1}',
+    '#sct-info-body{padding:16px 20px 20px;max-height:72vh;overflow:auto;font-size:14px;line-height:1.6}',
+    '#sct-info-thumb{width:100%;border-radius:8px;display:none;margin-bottom:12px}',
+    '#sct-info-title{font-size:18px;font-weight:700}',
+    '#sct-info-author{color:var(--sct-muted);font-size:13px;margin-bottom:8px}',
+    '.sct-info-text{white-space:pre-wrap;word-break:break-word;margin:4px 0 12px}',
+    '#sct-info-foot{padding:12px 20px;border-top:1px solid var(--sct-border);display:flex;gap:10px;flex-wrap:wrap}',
+    '.sct-info-btn{white-space:nowrap;background:#4c97ff;color:#fff;border:0;font-weight:700;font-size:13px;padding:9px 16px;border-radius:8px;cursor:pointer;text-decoration:none}',
     '#sct-set-accent{width:40px;height:28px;border:1px solid var(--sct-border);border-radius:6px;background:none;cursor:pointer;padding:2px}'
   ].join('\n');
 
   function flagSvg() {
     return '<svg width="26" height="26" viewBox="0 0 24 24" aria-label="旗"><path d="M5 21V4" stroke="#45993d" stroke-width="2.4" stroke-linecap="round"/><path d="M5 4c4-2.2 7 2 12 0v8c-5 2-8-2.2-12 0z" fill="#4cbf56"/></svg>';
+  }
+  function pauseSvg() {
+    return '<svg width="24" height="24" viewBox="0 0 24 24" aria-label="一時停止"><rect x="6" y="4" width="4.5" height="16" rx="1" fill="#ff8c1a"/><rect x="13.5" y="4" width="4.5" height="16" rx="1" fill="#ff8c1a"/></svg>';
+  }
+  function resumeSvg() {
+    return '<svg width="24" height="24" viewBox="0 0 24 24" aria-label="再開"><path d="M7 4l13 8-13 8z" fill="#4cbf56"/></svg>';
   }
   function stopSvg() {
     return '<svg width="24" height="24" viewBox="0 0 24 24" aria-label="停止"><path d="M8 3h8l5 5v8l-5 5H8l-5-5V8z" fill="#ec5959"/></svg>';
@@ -171,21 +195,21 @@
     '<style>' + css + '</style>' +
     '<div id="sct-menubar">' +
       '<div id="sct-logo">SCT<small>light player</small></div>' +
-      '<button class="sct-menu" data-menu="file">File</button>' +
-      '<button class="sct-menu" data-menu="edit">Edit</button>' +
-      '<button class="sct-menu" data-menu="settings">Settings</button>' +
-      '<div id="sct-title">プロジェクト ' + settings.pid + '</div>' +
+      '<button class="sct-menu" id="sct-settingsbtn">設定</button>' +
+      '<button class="sct-menu" id="sct-infobtn">情報</button>' +
+      '<div id="sct-title"></div>' +
       '<button class="sct-menu" id="sct-themebtn" title="ダーク／ライト切替">🌙</button>' +
-      '<button id="sct-seeinside">See inside</button>' +
+      '<button id="sct-seeinside">中を見る</button>' +
     '</div>' +
     '<div id="sct-main"><div id="sct-stagewrap">' +
       '<div id="sct-controls">' +
         '<button class="sct-ctrl" id="sct-flag" title="旗をクリック" disabled>' + flagSvg() + '</button>' +
+        '<button class="sct-ctrl" id="sct-pause" title="一時停止" disabled>' + pauseSvg() + '</button>' +
         '<button class="sct-ctrl" id="sct-stop" title="停止" disabled>' + stopSvg() + '</button>' +
         '<span id="sct-volwrap" title="音量"><button id="sct-mute" title="ミュート切替">🔊</button>' +
         '<input type="range" id="sct-volume" min="0" max="100" step="1" aria-label="音量">' +
         '<span id="sct-volval"></span></span>' +
-        '<span id="sct-turbo-ind">⚡ Turbo Mode</span>' +
+        '<span id="sct-turbo-ind">⚡ ターボモード</span>' +
         '<span id="sct-fps" title="表示フレームレート"></span>' +
         '<button class="sct-ctrl" id="sct-shot" title="スクリーンショット保存" style="font-size:16px;line-height:1">📷</button>' +
         '<span id="sct-cloudbadge"><span id="sct-clouddot"></span><span id="sct-cloudtext">クラウド未接続</span></span>' +
@@ -193,31 +217,43 @@
       '</div>' +
       '<div id="sct-stage">' +
         '<div id="sct-overlay">' +
+          '<div id="sct-overlay-bg"></div>' +
           '<div class="big" id="sct-overlay-title">読み込み準備完了</div>' +
-          '<div class="sub" id="sct-overlay-sub">プロジェクトID ' + settings.pid + ' / ユーザー名 ' + settings.username + '<br>' +
-          '設定は右上の Settings から変更できます。</div>' +
-          '<button id="sct-startbtn">▶ 開始</button>' +
+          '<div id="sct-overlay-author"></div>' +
+          '<div class="sub" id="sct-overlay-sub"></div>' +
+          '<button id="sct-startbtn">' + flagSvg() + ' 開始</button>' +
         '</div>' +
       '</div>' +
       '<div id="sct-inforow">' +
         '<span id="sct-status">待機中</span>' +
-        '<span id="sct-note">設定はこのサイト（' + location.hostname + '）にだけ保存されます。別のサイトで起動すると引き継がれません。戻るときはページを再読み込みしてください。</span>' +
+        '<span id="sct-note">戻るときはページを再読み込みしてください。</span>' +
       '</div>' +
     '</div></div>' +
     '<div id="sct-modal-bg"><div id="sct-modal">' +
-      '<div id="sct-modal-head"><span class="t">Advanced Settings</span>' +
+      '<div id="sct-modal-head"><span class="t">高度な設定</span>' +
       '<button id="sct-modal-close" title="閉じる">×</button></div>' +
       '<div id="sct-modal-body">' +
-        '<div class="sct-section">Featured</div>' +
-        '<div class="sct-row"><label>Custom FPS<span class="desc">プロジェクトの実行速度（既定30）</span></label>' +
+        '<div class="sct-section">おすすめ</div>' +
+        '<div class="sct-row"><label>カスタムFPS<span class="desc">プロジェクトの実行速度（既定30）</span></label>' +
           '<input type="number" id="sct-set-fps" min="1" max="250" step="1" style="width:80px"></div>' +
-        '<div class="sct-row"><label>Interpolation<span class="desc">フレーム間の動きを滑らかにする</span></label>' +
+        '<div class="sct-row"><label>補間<span class="desc">フレーム間の動きを滑らかにする</span></label>' +
           '<span class="sct-switch"><input type="checkbox" id="sct-set-interp"><span class="track"></span></span></div>' +
-        '<div class="sct-row"><label>Turbo Mode<span class="desc">画面更新なしでスクリプトを回す</span></label>' +
+        '<div class="sct-row"><label>ターボモード<span class="desc">画面更新なしでスクリプトを回す</span></label>' +
           '<span class="sct-switch"><input type="checkbox" id="sct-set-turbo"><span class="track"></span></span></div>' +
-        '<div class="sct-row"><label>High Quality Pen<span class="desc">ペンを画面解像度で描く</span></label>' +
+        '<div class="sct-row"><label>高画質ペン<span class="desc">ペンを画面解像度で描く</span></label>' +
           '<span class="sct-switch"><input type="checkbox" id="sct-set-hqpen"><span class="track"></span></span></div>' +
-        '<div class="sct-section">Appearance</div>' +
+        '<div class="sct-section">高度な実行設定</div>' +
+        '<div class="sct-row"><label>コンパイラ<span class="desc">スクリプトを高速化する（既定オン）</span></label>' +
+          '<span class="sct-switch"><input type="checkbox" id="sct-set-compiler"><span class="track"></span></span></div>' +
+        '<div class="sct-row"><label>Warpタイマー<span class="desc">「一瞬で実行」の暴走を防ぐ（既定オン）</span></label>' +
+          '<span class="sct-switch"><input type="checkbox" id="sct-set-warptimer"><span class="track"></span></span></div>' +
+        '<div class="sct-row"><label>無制限クローン<span class="desc">クローン上限300を外す</span></label>' +
+          '<span class="sct-switch"><input type="checkbox" id="sct-set-infclones"><span class="track"></span></span></div>' +
+        '<div class="sct-row"><label>その他の制限<span class="desc">リスト長などの制限（既定オン）</span></label>' +
+          '<span class="sct-switch"><input type="checkbox" id="sct-set-misclimits"><span class="track"></span></span></div>' +
+        '<div class="sct-row"><label>フェンシング<span class="desc">スプライトを画面内に留める（既定オン）</span></label>' +
+          '<span class="sct-switch"><input type="checkbox" id="sct-set-fencing"><span class="track"></span></span></div>' +
+        '<div class="sct-section">見た目</div>' +
         '<div class="sct-row"><label>ダークモード<span class="desc">背景と設定画面を暗くする</span></label>' +
           '<span class="sct-switch"><input type="checkbox" id="sct-set-dark"><span class="track"></span></span></div>' +
         '<div class="sct-row"><label>テーマ色<span class="desc">メニューバーと見出しの色。右端は自由な色</span></label>' +
@@ -225,12 +261,12 @@
           '<input type="color" id="sct-set-accent" title="自由な色"></div>' +
         '<div class="sct-row"><label>FPS表示<span class="desc">ステージ上のコントロール行に表示</span></label>' +
           '<span class="sct-switch"><input type="checkbox" id="sct-set-showfps"><span class="track"></span></span></div>' +
-        '<div class="sct-section">Project</div>' +
+        '<div class="sct-section">プロジェクト</div>' +
         '<div class="sct-row"><label>プロジェクトID<span class="desc">Scratchのプロジェクト番号</span></label>' +
           '<input type="text" id="sct-set-pid" inputmode="numeric" style="width:140px"></div>' +
         '<div class="sct-row"><label>ユーザー名<span class="desc">英数字・-・_ のみ20文字以内。自己申告で認証はありません</span></label>' +
           '<input type="text" id="sct-set-username" maxlength="20" style="width:160px"></div>' +
-        '<div class="sct-section">Cloud Variables</div>' +
+        '<div class="sct-section">クラウド変数</div>' +
         '<div class="sct-row"><label>クラウド接続先<span class="desc">TurboWarp公式が既定。自前サーバーは避難先</span></label>' +
           '<select id="sct-set-cloud">' +
             '<option value="turbowarp">TurboWarp公式</option>' +
@@ -241,7 +277,26 @@
           '<input type="text" id="sct-set-custom" placeholder="wss://example.com" style="width:220px"></div>' +
       '</div>' +
       '<div id="sct-modal-foot"><button id="sct-apply">適用して開始</button>' +
-      '<span id="sct-modal-note">FPS・補間・ターボ・高画質ペンは実行中でも反映されます。プロジェクトID・ユーザー名・接続先の変更は再開始が必要です。</span></div>' +
+      '<button id="sct-reset">デフォルトに戻す</button>' +
+      '<span id="sct-modal-note"></span></div>' +
+    '</div></div>' +
+    '<div id="sct-info-bg"><div id="sct-info">' +
+      '<div id="sct-info-head"><span class="t">プロジェクト情報</span>' +
+      '<button id="sct-info-close" title="閉じる">×</button></div>' +
+      '<div id="sct-info-body">' +
+        '<img id="sct-info-thumb" alt="">' +
+        '<div id="sct-info-title"></div>' +
+        '<div id="sct-info-author"></div>' +
+        '<div class="sct-section">使い方</div>' +
+        '<div class="sct-info-text" id="sct-info-instructions"></div>' +
+        '<div class="sct-section">メモとクレジット</div>' +
+        '<div class="sct-info-text" id="sct-info-description"></div>' +
+      '</div>' +
+      '<div id="sct-info-foot">' +
+        '<a class="sct-info-btn" id="sct-info-scratch" target="_blank" rel="noopener">Scratchで見る</a>' +
+        '<button class="sct-info-btn" id="sct-info-copy">プロジェクトURLをコピー</button>' +
+        '<button class="sct-info-btn" id="sct-info-sb3">.sb3をダウンロード</button>' +
+      '</div>' +
     '</div></div>';
 
   document.documentElement.appendChild(root);
@@ -250,8 +305,11 @@
   function $(id) { return document.getElementById(id); }
   var statusEl = $('sct-status'), cloudDot = $('sct-clouddot'), cloudText = $('sct-cloudtext');
   var overlay = $('sct-overlay'), overlayTitle = $('sct-overlay-title'), overlaySub = $('sct-overlay-sub');
-  var flagBtn = $('sct-flag'), stopBtn = $('sct-stop'), startBtn = $('sct-startbtn');
+  var flagBtn = $('sct-flag'), stopBtn = $('sct-stop'), startBtn = $('sct-startbtn'), pauseBtn = $('sct-pause');
 
+  $('sct-title').textContent = 'プロジェクト ' + settings.pid;
+  overlaySub.textContent = 'プロジェクトID ' + settings.pid + ' / ユーザー名 ' + settings.username + '。設定は上の「設定」から変更できます。';
+  $('sct-modal-note').textContent = '実行中でも反映される設定もあります。プロジェクトID・ユーザー名・接続先の変更は再開始が必要です。設定はこのサイト（' + location.hostname + '）にだけ保存され、別のサイトでは引き継がれません。';
   function setStatus(t) { statusEl.textContent = t; }
   function setCloud(state, text) {
     cloudDot.className = state || '';
@@ -280,6 +338,11 @@
     $('sct-set-dark').checked = settings.theme === 'dark';
     $('sct-set-accent').value = settings.accent;
     $('sct-set-showfps').checked = !!settings.showFps;
+    $('sct-set-compiler').checked = !!settings.compiler;
+    $('sct-set-warptimer').checked = !!settings.warpTimer;
+    $('sct-set-infclones').checked = !!settings.infiniteClones;
+    $('sct-set-misclimits').checked = !!settings.miscLimits;
+    $('sct-set-fencing').checked = !!settings.fencing;
     Array.prototype.forEach.call(document.querySelectorAll('.sct-swatch'), function (b) {
       b.classList.toggle('sel', b.getAttribute('data-color') === settings.accent);
     });
@@ -292,12 +355,19 @@
   $('sct-set-cloud').onchange = function () {
     $('sct-custom-row').style.display = this.value === 'custom' ? '' : 'none';
   };
-  Array.prototype.forEach.call(root.querySelectorAll('.sct-menu'), function (btn) {
-    btn.onclick = function () {
-      if (btn.getAttribute('data-menu') === 'settings' || btn.getAttribute('data-menu') === 'edit') openModal();
-      else setStatus('軽量版では File メニューはありません（Settings から設定できます）');
-    };
+  $('sct-settingsbtn').onclick = openModal;
+  $('sct-infobtn').onclick = function () { fillInfo(); $('sct-info-bg').style.display = 'flex'; };
+  $('sct-info-close').onclick = function () { $('sct-info-bg').style.display = 'none'; };
+  $('sct-info-bg').addEventListener('click', function (e) {
+    if (e.target === this) this.style.display = 'none';
   });
+  $('sct-info-copy').onclick = function () {
+    var url = 'https://scratch.mit.edu/projects/' + settings.pid + '/';
+    function done() { setStatus('プロジェクトURLをコピーしました'); }
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(url).then(done, function () { setStatus(url); });
+    } else setStatus(url);
+  };
   $('sct-seeinside').onclick = function () {
     window.open('https://scratch.mit.edu/projects/' + encodeURIComponent(settings.pid) + '/editor', '_blank');
   };
@@ -400,12 +470,125 @@
     } catch (e) { setStatus('スクリーンショット保存に失敗: ' + e.message); }
   };
   document.addEventListener('keydown', function (e) {
+    if (e.key === 'Escape' && modalBg.style.display === 'flex') { closeModal(); return; }
+    if (e.key === 'Escape' && $('sct-info-bg').style.display === 'flex') { $('sct-info-bg').style.display = 'none'; return; }
     if (e.key === 'Escape' && settings.large) {
       settings.large = false;
       saveSettings(settings);
       applyLarge();
     }
   });
+
+  /* ---------- プロジェクト情報層 ---------- */
+  var projectMeta = null;
+  function fillInfo() {
+    var m = projectMeta || {};
+    $('sct-info-title').textContent = m.title || ('プロジェクト ' + settings.pid);
+    $('sct-info-author').textContent = m.author ? ('作者: ' + m.author) : '';
+    $('sct-info-instructions').textContent = m.instructions || '（記載なし）';
+    $('sct-info-description').textContent = m.description || '（記載なし）';
+    var thumb = $('sct-info-thumb');
+    if (m.image) { thumb.src = m.image; thumb.style.display = 'block'; }
+    else thumb.style.display = 'none';
+    $('sct-info-scratch').href = 'https://scratch.mit.edu/projects/' + encodeURIComponent(settings.pid) + '/';
+  }
+  function applyMeta(meta) {
+    if (!meta) return;
+    projectMeta = {
+      title: meta.title || '',
+      author: (meta.author && meta.author.username) || '',
+      image: meta.image || '',
+      instructions: meta.instructions || '',
+      description: meta.description || ''
+    };
+    if (projectMeta.title) {
+      $('sct-title').textContent = projectMeta.title;
+      if (startBtn.style.display !== 'none') overlayTitle.textContent = projectMeta.title;
+    }
+    $('sct-overlay-author').textContent = projectMeta.author ? ('作者: ' + projectMeta.author) : '';
+    if (projectMeta.image) {
+      var bg = $('sct-overlay-bg');
+      bg.style.backgroundImage = 'url("' + projectMeta.image.replace(/"/g, '%22') + '")';
+      bg.style.display = 'block';
+    }
+  }
+  async function fetchMeta(pid) {
+    var urls = [
+      'https://api.scratch.mit.edu/projects/' + pid,
+      'https://trampoline.turbowarp.org/api/projects/' + pid
+    ];
+    for (var i = 0; i < urls.length; i++) {
+      try {
+        var res = await fetch(urls[i]);
+        if (res.ok) return await res.json();
+      } catch (e) { /* 次の候補へ */ }
+    }
+    return null;
+  }
+  /* 起動直後に情報だけ先取り（失敗しても続行） */
+  fetchMeta(settings.pid).then(applyMeta).catch(function () {});
+
+  /* ---------- 一時停止 / 再開 ---------- */
+  var paused = false;
+  function setPausedUI() {
+    pauseBtn.innerHTML = paused ? resumeSvg() : pauseSvg();
+    pauseBtn.title = paused ? '再開' : '一時停止';
+  }
+  function resumeRuntime() {
+    if (!paused) return true;
+    try {
+      var rt = sc.vm.runtime;
+      if (rt.ioDevices && rt.ioDevices.clock && rt.ioDevices.clock.resume) rt.ioDevices.clock.resume();
+      rt.start();
+      paused = false; setPausedUI();
+      return true;
+    } catch (e) {
+      setStatus('再開に失敗: ' + e.message);
+      return false;
+    }
+  }
+  pauseBtn.onclick = function () {
+    if (!sc || !sc.vm || !sc.vm.runtime) { setStatus('まだ開始していません'); return; }
+    if (paused) {
+      if (resumeRuntime()) setStatus('再開しました');
+      return;
+    }
+    try {
+      var rt = sc.vm.runtime;
+      if (typeof rt.quit !== 'function') throw new Error('runtime.quit がありません');
+      rt.quit();
+      if (rt.ioDevices && rt.ioDevices.clock && rt.ioDevices.clock.pause) rt.ioDevices.clock.pause();
+      paused = true; setPausedUI();
+      setStatus('一時停止中');
+    } catch (e) {
+      setStatus('一時停止に失敗: ' + e.message);
+    }
+  };
+
+  /* ---------- .sb3 ダウンロード ---------- */
+  $('sct-info-sb3').onclick = async function () {
+    if (!sc || !sc.vm || typeof sc.vm.saveProjectSb3 !== 'function') {
+      setStatus('.sb3保存は開始してから使えます');
+      return;
+    }
+    var btn = this;
+    btn.disabled = true;
+    setStatus('.sb3を生成中…');
+    try {
+      var blob = await sc.vm.saveProjectSb3();
+      var name = ((projectMeta && projectMeta.title) || settings.pid).replace(/[\\/:*?"<>|]/g, '_');
+      var a = document.createElement('a');
+      a.href = URL.createObjectURL(blob);
+      a.download = name + '.sb3';
+      a.click();
+      setTimeout(function () { URL.revokeObjectURL(a.href); }, 5000);
+      setStatus('.sb3を保存しました');
+    } catch (e) {
+      setStatus('.sb3保存に失敗: ' + e.message);
+    } finally {
+      btn.disabled = false;
+    }
+  };
 
   /* ---------- scaffolding 読み込み（unpkg → jsDelivr） ---------- */
   function loadScript(url, timeoutMs) {
@@ -450,6 +633,7 @@
           var meta = await metaRes.json();
           token = meta.project_token || null;
           if (meta.title) title = meta.title;
+          applyMeta(meta);
         }
       } catch (e) { /* 次の候補へ */ }
     }
@@ -478,6 +662,14 @@
     try { sc.vm.setFramerate(Number(settings.fps) || 30); } catch (e) { /* 未対応でも続行 */ }
     try { sc.vm.setInterpolation(!!settings.interpolation); } catch (e) { /* 同上 */ }
     try { sc.vm.setTurboMode(!!settings.turbo); } catch (e) { /* 同上 */ }
+    try { sc.vm.setCompilerOptions({ enabled: !!settings.compiler, warpTimer: !!settings.warpTimer }); } catch (e) { /* 同上 */ }
+    try {
+      sc.vm.setRuntimeOptions({
+        maxClones: settings.infiniteClones ? Infinity : 300,
+        miscLimits: !!settings.miscLimits,
+        fencing: !!settings.fencing
+      });
+    } catch (e) { /* 同上 */ }
     try {
       if (sc.renderer && sc.renderer.setUseHighQualityRender) {
         sc.renderer.setUseHighQualityRender(!!settings.hqpen);
@@ -524,22 +716,17 @@
         function (a) { return 'https://assets.scratch.mit.edu/internalapi/asset/' + a.assetId + '.' + a.dataFormat + '/get/'; });
       sc.setUsername(settings.username);
 
-      var received = 0;
       var cloud = new window.Scaffolding.CloudVariables.WebSocketProvider(cloudUrl(), settings.pid);
       var origOpen = cloud.onopen.bind(cloud);
       var origClose = cloud.onclose.bind(cloud);
       var origError = cloud.onerror.bind(cloud);
       var origMessage = cloud.onmessage.bind(cloud);
       setCloud('wait', 'クラウド接続中…');
-      cloud.onopen = function () { setCloud('ok', 'クラウド接続OK 受信' + received); origOpen(); };
-      cloud.onmessage = function (e) {
-        received += String(e.data).split('\n').filter(Boolean).length;
-        setCloud('ok', 'クラウド接続OK 受信' + received);
-        origMessage(e);
-      };
+      cloud.onopen = function () { setCloud('ok', 'クラウド接続OK'); origOpen(); };
+      cloud.onmessage = function (e) { origMessage(e); };
       cloud.onerror = function (e) { setCloud('err', 'クラウド接続エラー'); origError(e); };
       cloud.onclose = function (e) {
-        setCloud('err', 'クラウド切断 code=' + (e ? e.code : '?') + ' 受信' + received);
+        setCloud('err', 'クラウド切断 code=' + (e ? e.code : '?'));
         origClose(e);
       };
       sc.addCloudProvider(cloud);
@@ -552,8 +739,10 @@
       hideOverlay();
       flagBtn.disabled = false;
       stopBtn.disabled = false;
-      flagBtn.onclick = function () { sc.vm.greenFlag(); applyVolume(); };
-      stopBtn.onclick = function () { sc.vm.stopAll(); };
+      pauseBtn.disabled = false;
+      paused = false; setPausedUI();
+      flagBtn.onclick = function () { resumeRuntime(); sc.vm.greenFlag(); applyVolume(); };
+      stopBtn.onclick = function () { resumeRuntime(); sc.vm.stopAll(); };
       setStatus('開始（クラウド接続待ち）');
     } catch (e) {
       var msg = e && e.message ? e.message : String(e);
@@ -579,10 +768,26 @@
     settings.username = $('sct-set-username').value.trim();
     settings.cloud = $('sct-set-cloud').value;
     settings.customUrl = $('sct-set-custom').value.trim();
+    settings.compiler = $('sct-set-compiler').checked;
+    settings.warpTimer = $('sct-set-warptimer').checked;
+    settings.infiniteClones = $('sct-set-infclones').checked;
+    settings.miscLimits = $('sct-set-misclimits').checked;
+    settings.fencing = $('sct-set-fencing').checked;
     saveSettings(settings);
     $('sct-title').textContent = 'プロジェクト ' + settings.pid;
+    projectMeta = null;
+    fetchMeta(settings.pid).then(applyMeta).catch(function () {});
     applyRuntimeSettings();
     closeModal();
     start();
+  };
+  $('sct-reset').onclick = function () {
+    var pid = settings.pid, username = settings.username;
+    for (var k in DEFAULT_SETTINGS) settings[k] = DEFAULT_SETTINGS[k];
+    settings.pid = pid; settings.username = username;
+    saveSettings(settings);
+    applyTheme(); applyLarge(); applyVolume(); applyRuntimeSettings();
+    syncModalFromSettings();
+    setStatus('設定をデフォルトに戻しました（プロジェクトIDとユーザー名は保持）');
   };
 })();
