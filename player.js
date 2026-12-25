@@ -295,7 +295,7 @@
         '<div class="sct-row" id="sct-custom-row"><label>カスタムURL<span class="desc">wss:// から始まるWebSocket URL</span></label>' +
           '<input type="text" id="sct-set-custom" placeholder="wss://example.com" style="width:220px"></div>' +
       '</div>' +
-      '<div id="sct-modal-foot"><button id="sct-apply">適用して開始</button>' +
+      '<div id="sct-modal-foot"><button id="sct-apply">適用</button>' +
       '<button id="sct-reset">デフォルトに戻す</button>' +
       '<span id="sct-modal-note"></span></div>' +
     '</div></div>' +
@@ -335,7 +335,7 @@
 
   $('sct-title').textContent = 'プロジェクト ' + settings.pid;
   overlaySub.textContent = 'プロジェクトID ' + settings.pid + ' / ユーザー名 ' + settings.username + '。設定は上の「設定」から変更できます。';
-  $('sct-modal-note').textContent = '実行中でも反映される設定もあります。プロジェクトID・ユーザー名・接続先の変更は再開始が必要です。設定はこのサイト（' + location.hostname + '）にだけ保存され、別のサイトでは引き継がれません。';
+  $('sct-modal-note').textContent = '再読み込みするのはプロジェクトIDを変えた時だけ。接続先・ユーザー名はクラウド再接続のみ、他は実行中その場で反映されます。設定はこのサイト（' + location.hostname + '）にだけ保存され、別のサイトでは引き継がれません。';
   /* DOM書き込みは値が変わった時だけ（レイアウト/再描画の無駄を避ける） */
   function setStatus(t) { if (statusEl.textContent !== t) statusEl.textContent = t; }
   var lastCloudState = null, lastCloudText = null;
@@ -722,7 +722,7 @@
   }
 
   /* ---------- 実行 ---------- */
-  var sc = null, running = false;
+  var sc = null, running = false, projectLoaded = false, currentCloud = null;
 
   function applyRuntimeSettings() {
     $('sct-turbo-ind').style.display = settings.turbo ? '' : 'none';
@@ -815,11 +815,13 @@
         setCloud('err', 'クラウド切断 code=' + (e ? e.code : '?'));
         origClose(e);
       };
+      currentCloud = cloud;
       sc.addCloudProvider(cloud);
 
       showOverlay('読み込み中…', 'プロジェクトを展開しています。', false);
       setStatus('読み込み中…');
       await sc.loadProject(proj.data);
+      projectLoaded = true;
       applyRuntimeSettings();
       sc.start();
       hideOverlay();
@@ -835,6 +837,7 @@
       stopBtn.onclick = function () { resumeRuntime(); sc.vm.stopAll(); };
       setStatus('開始（クラウド接続待ち）');
     } catch (e) {
+      projectLoaded = false;
       var msg = e && e.message ? e.message : String(e);
       showOverlay('読み込みに失敗しました',
         msg.replace(/\n/g, '<br>') +
@@ -848,16 +851,50 @@
     }
   }
 
+  /* クラウドだけ再接続（プロジェクト再読み込みなし）。
+     scaffoldingのWebSocketProviderは cloudHosts 差し替え＋closeAndReconnect() で
+     再接続でき、ユーザー名は manager.getUsername() 経由でhandshakeに乗る。 */
+  function reconnectCloud() {
+    if (!sc || !currentCloud || typeof currentCloud.closeAndReconnect !== 'function') {
+      setStatus('クラウド設定は次回開始時に反映されます');
+      return;
+    }
+    try {
+      sc.setUsername(settings.username);
+      currentCloud.cloudHosts = [cloudUrl()];
+      currentCloud.attemptedConnections = 0;
+      setCloud('wait', 'クラウド再接続中…');
+      currentCloud.closeAndReconnect();
+      setStatus('クラウドだけ再接続しました（プロジェクトはそのまま）');
+    } catch (e) {
+      setStatus('クラウド再接続に失敗: ' + e.message + '（次回開始時に反映されます）');
+    }
+  }
+
   startBtn.onclick = start;
   $('sct-apply').onclick = function () {
+    var newPid = $('sct-set-pid').value.trim();
+    var newUsername = $('sct-set-username').value.trim();
+    var newCloud = $('sct-set-cloud').value;
+    var newCustom = $('sct-set-custom').value.trim();
+    if (!/^\d+$/.test(newPid)) { setStatus('プロジェクトIDが不正です'); return; }
+    if (!/^[A-Za-z0-9_-]{1,20}$/.test(newUsername)) {
+      setStatus('ユーザー名は英数字・-・_ のみ、20文字以内で入れてください'); return;
+    }
+    if (newCloud === 'custom' && !/^wss?:\/\//.test(newCustom)) {
+      setStatus('カスタムURLは wss:// から始めてください'); return;
+    }
+    var pidChanged = newPid !== settings.pid;
+    var cloudChanged = newCloud !== settings.cloud || newCustom !== settings.customUrl ||
+      newUsername !== settings.username;
     settings.fps = Math.min(250, Math.max(1, Number($('sct-set-fps').value) || 30));
     settings.interpolation = $('sct-set-interp').checked;
     settings.turbo = $('sct-set-turbo').checked;
     settings.hqpen = $('sct-set-hqpen').checked;
-    settings.pid = $('sct-set-pid').value.trim();
-    settings.username = $('sct-set-username').value.trim();
-    settings.cloud = $('sct-set-cloud').value;
-    settings.customUrl = $('sct-set-custom').value.trim();
+    settings.pid = newPid;
+    settings.username = newUsername;
+    settings.cloud = newCloud;
+    settings.customUrl = newCustom;
     settings.compiler = $('sct-set-compiler').checked;
     settings.warpTimer = $('sct-set-warptimer').checked;
     settings.infiniteClones = $('sct-set-infclones').checked;
@@ -866,21 +903,44 @@
     settings.lite = $('sct-set-lite').checked;
     saveSettings(settings);
     applyLite();
-    $('sct-title').textContent = 'プロジェクト ' + settings.pid;
-    projectMeta = null;
-    fetchMeta(settings.pid).then(applyMeta).catch(function () {});
     applyRuntimeSettings();
     closeModal();
-    start();
+    if (pidChanged) {
+      /* 再読み込みはプロジェクトID変更時だけ */
+      $('sct-title').textContent = 'プロジェクト ' + settings.pid;
+      projectMeta = null;
+      fetchMeta(settings.pid).then(applyMeta).catch(function () {});
+      if (projectLoaded || sc) {
+        projectLoaded = false;
+        start();
+      } else {
+        overlayTitle.textContent = '読み込み準備完了';
+        overlaySub.textContent = 'プロジェクトID ' + settings.pid + ' / ユーザー名 ' + settings.username + '。設定は上の「設定」から変更できます。';
+        setStatus('プロジェクトIDを変更しました（開始ボタンで読み込み）');
+      }
+      return;
+    }
+    if (!projectLoaded) {
+      overlaySub.textContent = 'プロジェクトID ' + settings.pid + ' / ユーザー名 ' + settings.username + '。設定は上の「設定」から変更できます。';
+      setStatus('設定を保存しました（開始時に反映されます）');
+      return;
+    }
+    if (cloudChanged) reconnectCloud();
+    else setStatus('設定を反映しました（再読み込みなし）');
   };
   $('sct-reset').onclick = function () {
     var pid = settings.pid, username = settings.username;
+    var prevCloud = settings.cloud, prevCustom = settings.customUrl;
     for (var k in DEFAULT_SETTINGS) settings[k] = DEFAULT_SETTINGS[k];
     settings.pid = pid; settings.username = username;
     settings.migCompilerOff = true; settings.migLimitsOff = true; settings.migCompilerOn2 = true;
     saveSettings(settings);
     applyTheme(); applyLarge(); applyVolume(); applyRuntimeSettings(); applyLite();
     syncModalFromSettings();
-    setStatus('設定をデフォルトに戻しました（プロジェクトIDとユーザー名は保持）');
+    if (projectLoaded && (settings.cloud !== prevCloud || settings.customUrl !== prevCustom)) {
+      reconnectCloud();
+    } else {
+      setStatus('設定をデフォルトに戻しました（プロジェクトIDとユーザー名は保持）');
+    }
   };
 })();
