@@ -100,11 +100,11 @@
     /* 本体 */
     '#sct-main{flex:1 1 auto;min-height:0;display:flex;flex-direction:column;align-items:center;justify-content:center;padding:10px 12px 12px}',
     /* 小画面: 640px上限。縦が足りない窓では高さ基準で縮め、スクロールさせない */
-    '#sct-stagewrap{width:min(640px,94vw,calc((100dvh - 205px)*4/3))}',
+    '#sct-stagewrap{width:640px;max-width:94vw;width:min(640px,94vw,calc((100vh - 205px)*4/3))}',
     /* 大画面: Fullscreen APIは使わず、ブラウザ表示領域いっぱい（スクロールなし） */
     '#sct-root.sct-large #sct-menubar{display:none}',
     '#sct-root.sct-large #sct-main{padding:0 6px 6px}',
-    '#sct-root.sct-large #sct-stagewrap{width:min(99vw,calc((100dvh - 52px)*4/3))}',
+    '#sct-root.sct-large #sct-stagewrap{width:99vw;width:min(99vw,calc((100vh - 52px)*4/3))}',
     '#sct-root.sct-large #sct-inforow{display:none}',
     '#sct-root.sct-large #sct-controls{padding:2px 2px 4px}',
     /* ステージ上部コントロール行（旗・停止・ターボ表示・全画面） */
@@ -116,7 +116,7 @@
     '#sct-volwrap{display:flex;align-items:center;gap:6px;color:var(--sct-text);font-size:12px}',
     '#sct-volume{width:110px;accent-color:var(--sct-accent);cursor:pointer}',
     '#sct-volval{min-width:38px;font-variant-numeric:tabular-nums}',
-    '#sct-cloudbadge{margin-left:auto;font-size:12px;color:var(--sct-text);display:flex;align-items:center;gap:6px}',
+    '#sct-cloudbadge{margin-left:auto;font-size:12px;color:var(--sct-text);display:flex;align-items:center;gap:6px;white-space:nowrap}',
     '#sct-clouddot{width:10px;height:10px;border-radius:50%;background:#b8c0d4;display:inline-block}',
     '#sct-clouddot.ok{background:#4cbf56}#sct-clouddot.err{background:#ff4c4c}#sct-clouddot.wait{background:#ffbf00}',
     /* ステージ */
@@ -422,8 +422,27 @@
   };
   /* 大画面は Fullscreen API を使わず、ブラウザ表示領域いっぱいに広げるだけ。
      Esc でも小画面に戻る。選択は設定として保存する。 */
+  function fitStage() {
+    /* 互換モードの元ページ（阿部寛HP等）では aspect-ratio / dvh が
+       効かずステージ枠が潰れるため、JSでpx指定する */
+    var wrap = $('sct-stagewrap');
+    if (!wrap) return;
+    var vw = window.innerWidth || 960, vh = window.innerHeight || 720;
+    var w;
+    if (settings.large) w = Math.min(vw * 0.99, (vh - 52) * 4 / 3);
+    else w = Math.min(640, vw * 0.94, (vh - 205) * 4 / 3);
+    w = Math.max(240, Math.floor(w));
+    wrap.style.width = w + 'px';
+    stageEl.style.height = Math.floor(w * 3 / 4) + 'px';
+  }
+  var fitTimer = null;
+  window.addEventListener('resize', function () {
+    if (fitTimer) clearTimeout(fitTimer);
+    fitTimer = setTimeout(fitStage, 120);
+  });
   function applyLarge() {
     root.classList.toggle('sct-large', !!settings.large);
+    fitStage();
     /* 外枠だけ伸びてcanvasが追従しないと、マウス座標がステージ外まで
        伸びて射程拡張になる。切替後に必ず再レイアウトしてcanvasを
        ステージ枠いっぱいに合わせる。 */
