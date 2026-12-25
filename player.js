@@ -187,7 +187,12 @@
     '#sct-overlay .big{font-size:22px;letter-spacing:.4px;text-shadow:0 1px 8px rgba(0,0,0,.18)}',
     '#sct-startbtn{background:linear-gradient(180deg,#5fd068,#43a94c);box-shadow:0 4px 14px rgba(76,191,86,.45),inset 0 1px 0 rgba(255,255,255,.35);transition:transform .12s,box-shadow .12s}',
     '#sct-startbtn:hover{background:linear-gradient(180deg,#6bd876,#4cbf56);transform:translateY(-1px) scale(1.03);box-shadow:0 6px 18px rgba(76,191,86,.55),inset 0 1px 0 rgba(255,255,255,.35)}',
-    '#sct-startbtn:active{transform:translateY(0) scale(.99)}'
+    '#sct-startbtn:active{transform:translateY(0) scale(.99)}',
+    '#sct-popup-bg{position:fixed;inset:0;background:rgba(0,0,0,.45);z-index:2147483647;display:none;align-items:center;justify-content:center;padding:20px}',
+    '#sct-popup{background:var(--sct-panel);color:var(--sct-text);border-radius:12px;width:min(420px,94vw);box-shadow:0 8px 32px rgba(0,0,0,.3);padding:22px;text-align:center}',
+    '#sct-popup-msg{font-size:15px;line-height:1.7;margin-bottom:18px}',
+    '#sct-popup-ok{background:#4c97ff;color:#fff;border:0;font-weight:700;font-size:14px;padding:9px 34px;border-radius:8px;cursor:pointer}',
+    '#sct-popup-ok:hover{background:#3d84e0}'
   ].join('\n');
 
   function flagSvg() {
@@ -316,6 +321,10 @@
         '<button class="sct-info-btn" id="sct-info-copy">プロジェクトURLをコピー</button>' +
         '<button class="sct-info-btn" id="sct-info-sb3">.sb3をダウンロード</button>' +
       '</div>' +
+    '</div></div>' +
+    '<div id="sct-popup-bg"><div id="sct-popup">' +
+      '<div id="sct-popup-msg"></div>' +
+      '<button id="sct-popup-ok">OK</button>' +
     '</div></div>';
 
   document.documentElement.appendChild(root);
@@ -385,6 +394,14 @@
   $('sct-set-cloud').onchange = function () {
     $('sct-custom-row').style.display = this.value === 'custom' ? '' : 'none';
   };
+  function showPopup(msg) {
+    $('sct-popup-msg').textContent = msg;
+    $('sct-popup-bg').style.display = 'flex';
+    $('sct-popup-ok').focus();
+  }
+  function closePopup() { $('sct-popup-bg').style.display = 'none'; }
+  $('sct-popup-ok').onclick = closePopup;
+  $('sct-popup-bg').addEventListener('click', function (e) { if (e.target === this) closePopup(); });
   $('sct-settingsbtn').onclick = openModal;
   $('sct-infobtn').onclick = function () { fillInfo(); $('sct-info-bg').style.display = 'flex'; };
   $('sct-info-close').onclick = function () { $('sct-info-bg').style.display = 'none'; };
@@ -529,6 +546,7 @@
     } catch (e) { setStatus('スクリーンショット保存に失敗: ' + e.message); }
   };
   document.addEventListener('keydown', function (e) {
+    if (e.key === 'Escape' && $('sct-popup-bg').style.display === 'flex') { closePopup(); return; }
     if (e.key === 'Escape' && modalBg.style.display === 'flex') { closeModal(); return; }
     if (e.key === 'Escape' && $('sct-info-bg').style.display === 'flex') { $('sct-info-bg').style.display = 'none'; return; }
     if (e.key === 'Escape' && settings.large) {
@@ -885,6 +903,9 @@
       setStatus('カスタムURLは wss:// から始めてください'); return;
     }
     var pidChanged = newPid !== settings.pid;
+    /* TurboWarp公式互換: 実行中はユーザー名を変更できない */
+    var usernameLocked = projectLoaded && !pidChanged && newUsername !== settings.username;
+    if (usernameLocked) newUsername = settings.username;
     var cloudChanged = newCloud !== settings.cloud || newCustom !== settings.customUrl ||
       newUsername !== settings.username;
     settings.fps = Math.min(250, Math.max(1, Number($('sct-set-fps').value) || 30));
@@ -927,6 +948,10 @@
     }
     if (cloudChanged) reconnectCloud();
     else setStatus('設定を反映しました（再読み込みなし）');
+    if (usernameLocked) {
+      $('sct-set-username').value = settings.username;
+      showPopup('ユーザー名をプロジェクトの実行中に変えることはできません。');
+    }
   };
   $('sct-reset').onclick = function () {
     var pid = settings.pid, username = settings.username;
