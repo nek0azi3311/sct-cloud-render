@@ -203,7 +203,9 @@
     '#sct-popup{background:var(--sct-panel);color:var(--sct-text);border-radius:12px;width:min(420px,94vw);box-shadow:0 8px 32px rgba(0,0,0,.3);padding:22px;text-align:center}',
     '#sct-popup-msg{font-size:15px;line-height:1.7;margin-bottom:18px}',
     '#sct-popup-ok{background:#4c97ff;color:#fff;border:0;font-weight:700;font-size:14px;padding:9px 34px;border-radius:8px;cursor:pointer}',
-    '#sct-popup-ok:hover{background:#3d84e0}'
+    '#sct-popup-ok:hover{background:#3d84e0}',
+    '#sct-popup-redirect{background:#4cbf56;color:#fff;border:0;font-weight:700;font-size:14px;padding:9px 22px;border-radius:8px;cursor:pointer;margin-right:10px;display:none}',
+    '#sct-popup-redirect:hover{background:#3da84a}'
   ].join('\n');
 
   function flagSvg() {
@@ -334,12 +336,14 @@
     '</div></div>' +
     '<div id="sct-popup-bg"><div id="sct-popup">' +
       '<div id="sct-popup-msg"></div>' +
+      '<button id="sct-popup-redirect">専用ページで開く</button>' +
       '<button id="sct-popup-ok">OK</button>' +
     '</div></div>';
 
   /* framesetページ（阿部寛HP等）ではbodyがframesetでレイアウトが崩れるため、
      framesetを通常のbodyに差し替えてから載せる。再読み込みで元に戻る。 */
-  if (document.body && document.body.tagName === 'FRAMESET') {
+  var hostWasFrameset = !!(document.body && document.body.tagName === 'FRAMESET');
+  if (hostWasFrameset) {
     var newBody = document.createElement('body');
     document.documentElement.replaceChild(newBody, document.body);
   }
@@ -410,13 +414,42 @@
   $('sct-set-cloud').onchange = function () {
     $('sct-custom-row').style.display = this.value === 'custom' ? '' : 'none';
   };
-  function showPopup(msg) {
+  function showPopup(msg, redirectUrl) {
     $('sct-popup-msg').textContent = msg;
+    var rb = $('sct-popup-redirect'), ok = $('sct-popup-ok');
+    if (redirectUrl) {
+      rb.style.display = 'inline-block';
+      rb.onclick = function () { location.href = redirectUrl; };
+      ok.textContent = 'このまま使う';
+    } else {
+      rb.style.display = 'none';
+      ok.textContent = 'OK';
+    }
     $('sct-popup-bg').style.display = 'flex';
-    $('sct-popup-ok').focus();
+    (redirectUrl ? rb : ok).focus();
   }
   function closePopup() { $('sct-popup-bg').style.display = 'none'; }
   $('sct-popup-ok').onclick = closePopup;
+  /* UI崩れ検知: frameset/互換モードの元ページや、ステージ枠の実寸が
+     4:3から大きく外れている場合は、専用ページへの誘導ポップアップを出す。 */
+  function detectUiBreakage() {
+    if (location.hostname === 'sct-cloud-render.onrender.com') return;
+    var reasons = [];
+    if (hostWasFrameset) reasons.push('framesetページ');
+    if (document.compatMode === 'BackCompat') reasons.push('互換モード');
+    try {
+      var r = stageEl.getBoundingClientRect();
+      if (r.width < 200 || r.height < 150) reasons.push('ステージが小さい');
+      else if (Math.abs(r.width / r.height - 4 / 3) > 0.08) reasons.push('ステージ比率異常');
+      if (r.bottom > window.innerHeight + 4 || r.right > window.innerWidth + 4) reasons.push('ステージが画面外');
+      var rr = root.getBoundingClientRect();
+      if (rr.width < window.innerWidth - 4 || rr.height < window.innerHeight - 4) reasons.push('全体が画面を覆っていない');
+    } catch (e) { /* 測定失敗は無視 */ }
+    if (!reasons.length) return;
+    showPopup('このページでは表示が崩れる可能性があります（' + reasons.join('・') + '）。専用ページで開くと正常に表示されます。',
+      'https://sct-cloud-render.onrender.com/?pid=' + encodeURIComponent(settings.pid));
+  }
+  setTimeout(detectUiBreakage, 400);
   $('sct-popup-bg').addEventListener('click', function (e) { if (e.target === this) closePopup(); });
   $('sct-settingsbtn').onclick = openModal;
   $('sct-infobtn').onclick = function () { fillInfo(); $('sct-info-bg').style.display = 'flex'; };
