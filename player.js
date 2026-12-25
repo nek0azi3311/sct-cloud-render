@@ -35,7 +35,7 @@
   var DEFAULT_SETTINGS = {
     pid: '', username: '', cloud: 'turbowarp', customUrl: '',
     fps: 30, interpolation: false, turbo: false, hqpen: false, large: false, volume: 100, theme: 'light', accent: '#ff4c4c', showFps: true,
-    compiler: true, warpTimer: true, infiniteClones: false, miscLimits: true, fencing: true
+    compiler: false, warpTimer: false, migCompilerOff: false, infiniteClones: false, miscLimits: true, fencing: true
   };
   function loadSettings() {
     var s = {};
@@ -45,6 +45,9 @@
       if (raw) {
         var parsed = JSON.parse(raw);
         for (var k in s) if (parsed[k] !== undefined) s[k] = parsed[k];
+        /* 既定変更の移行: コンパイラ/Warpタイマーは既定オフ（2026-12-25 本人指示）。
+           旧既定で保存されたオンを一度だけオフに戻す。以後は本人の切替を尊重。 */
+        if (!s.migCompilerOff) { s.compiler = false; s.warpTimer = false; s.migCompilerOff = true; }
       }
     } catch (e) { /* localStorage不可でも続行 */ }
     return s;
