@@ -35,7 +35,7 @@
   function loadSettings() {
     var s = {
       pid: '', username: '', cloud: 'turbowarp', customUrl: '',
-      fps: 30, interpolation: false, turbo: false, hqpen: false, large: false
+      fps: 30, interpolation: false, turbo: false, hqpen: false, large: false, volume: 100
     };
     try {
       var raw = localStorage.getItem(STORE_KEY);
@@ -99,6 +99,9 @@
     '.sct-ctrl:hover{background:rgba(87,94,117,.12)}',
     '.sct-ctrl:disabled{opacity:.35;cursor:default}',
     '#sct-turbo-ind{color:#ff8c1a;font-weight:700;font-size:13px;display:none}',
+    '#sct-volwrap{display:flex;align-items:center;gap:6px;color:#575e75;font-size:12px}',
+    '#sct-volume{width:110px;accent-color:#ff4c4c;cursor:pointer}',
+    '#sct-volval{min-width:38px;font-variant-numeric:tabular-nums}',
     '#sct-cloudbadge{margin-left:auto;font-size:12px;color:#575e75;display:flex;align-items:center;gap:6px}',
     '#sct-clouddot{width:10px;height:10px;border-radius:50%;background:#b8c0d4;display:inline-block}',
     '#sct-clouddot.ok{background:#4cbf56}#sct-clouddot.err{background:#ff4c4c}#sct-clouddot.wait{background:#ffbf00}',
@@ -171,6 +174,9 @@
       '<div id="sct-controls">' +
         '<button class="sct-ctrl" id="sct-flag" title="旗をクリック" disabled>' + flagSvg() + '</button>' +
         '<button class="sct-ctrl" id="sct-stop" title="停止" disabled>' + stopSvg() + '</button>' +
+        '<span id="sct-volwrap" title="音量"><span aria-hidden="true">🔊</span>' +
+        '<input type="range" id="sct-volume" min="0" max="100" step="1" aria-label="音量">' +
+        '<span id="sct-volval"></span></span>' +
         '<span id="sct-turbo-ind">⚡ Turbo Mode</span>' +
         '<span id="sct-cloudbadge"><span id="sct-clouddot"></span><span id="sct-cloudtext">クラウド未接続</span></span>' +
         '<button class="sct-ctrl" id="sct-fullscreen" title="大画面（ブラウザ内）／小画面">' + fullscreenSvg() + '</button>' +
@@ -280,6 +286,27 @@
     saveSettings(settings);
     applyLarge();
   };
+  /* 音量バー: audioEngine のマスターゲイン（inputNode）を直接絞る。
+     エンジン生成前でも値は保存され、開始時に applyRuntimeSettings で反映される。 */
+  function applyVolume() {
+    var v = Math.min(100, Math.max(0, Number(settings.volume)));
+    if (!isFinite(v)) v = 100;
+    settings.volume = v;
+    $('sct-volume').value = v;
+    $('sct-volval').textContent = v + '%';
+    try {
+      var ae = sc && sc.vm && sc.vm.runtime && sc.vm.runtime.audioEngine;
+      if (ae && ae.inputNode && ae.inputNode.gain) {
+        ae.inputNode.gain.setTargetAtTime(v / 100, ae.audioContext.currentTime, 0.02);
+      }
+    } catch (e) { /* 音声未初期化でも続行 */ }
+  }
+  $('sct-volume').addEventListener('input', function () {
+    settings.volume = Number(this.value);
+    saveSettings(settings);
+    applyVolume();
+  });
+  applyVolume();
   document.addEventListener('keydown', function (e) {
     if (e.key === 'Escape' && settings.large) {
       settings.large = false;
@@ -364,6 +391,7 @@
         sc.renderer.setUseHighQualityRender(!!settings.hqpen);
       }
     } catch (e) { /* 同上 */ }
+    applyVolume();
   }
 
   async function start() {
@@ -432,7 +460,7 @@
       hideOverlay();
       flagBtn.disabled = false;
       stopBtn.disabled = false;
-      flagBtn.onclick = function () { sc.vm.greenFlag(); };
+      flagBtn.onclick = function () { sc.vm.greenFlag(); applyVolume(); };
       stopBtn.onclick = function () { sc.vm.stopAll(); };
       setStatus('開始（クラウド接続待ち）');
     } catch (e) {
