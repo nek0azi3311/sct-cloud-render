@@ -617,8 +617,8 @@
   }
   async function fetchMeta(pid) {
     var urls = [
-      'https://api.scratch.mit.edu/projects/' + pid,
-      'https://trampoline.turbowarp.org/api/projects/' + pid
+      'https://trampoline.turbowarp.org/api/projects/' + pid,
+      'https://api.scratch.mit.edu/projects/' + pid
     ];
     for (var i = 0; i < urls.length; i++) {
       try {
@@ -735,8 +735,8 @@
   async function fetchProject(pid) {
     var token = null, title = '';
     var metaUrls = [
-      'https://api.scratch.mit.edu/projects/' + pid,
-      'https://trampoline.turbowarp.org/api/projects/' + pid
+      'https://trampoline.turbowarp.org/api/projects/' + pid,
+      'https://api.scratch.mit.edu/projects/' + pid
     ];
     for (var i = 0; i < metaUrls.length && !token; i++) {
       try {
