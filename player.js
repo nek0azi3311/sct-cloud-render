@@ -446,9 +446,30 @@
       if (rr.width < window.innerWidth - 4 || rr.height < window.innerHeight - 4) reasons.push('全体が画面を覆っていない');
     } catch (e) { /* 測定失敗は無視 */ }
     if (!reasons.length) return;
-    if (confirm('このページでは表示が崩れる可能性があります（' + reasons.join('・') + '）。\n専用ページで開くと正常に表示されます。\n\nOK: 専用ページへ移動 / キャンセル: このまま使う')) {
+    alert('このページでは表示が崩れる可能性があります（' + reasons.join('・') + '）。');
+    /* OKの後は上部に小さな案内を出し、選択は本人に任せる（自動では何もしない） */
+    var guide = document.createElement('div');
+    guide.id = 'sct-guide';
+    guide.style.cssText = 'position:fixed;top:8px;left:50%;margin-left:-190px;width:380px;max-width:94vw;box-sizing:border-box;background:#fff;color:#222;border:1px solid #ccc;border-radius:10px;box-shadow:0 4px 18px rgba(0,0,0,.25);padding:10px 12px;font-size:13px;line-height:1.5;text-align:center;z-index:2147483647';
+    var msg = document.createElement('div');
+    msg.textContent = '表示が崩れるページです。専用ページで開くと正常に表示されます。';
+    guide.appendChild(msg);
+    var btnRow = document.createElement('div');
+    btnRow.style.cssText = 'margin-top:8px';
+    var goBtn = document.createElement('button');
+    goBtn.textContent = '専用ページで開く';
+    goBtn.style.cssText = 'background:#4cbf56;color:#fff;border:0;font-weight:700;font-size:13px;padding:6px 14px;border-radius:7px;cursor:pointer;margin-right:8px';
+    goBtn.onclick = function () {
       location.href = 'https://sct-cloud-render.onrender.com/?pid=' + encodeURIComponent(settings.pid);
-    }
+    };
+    var stayBtn = document.createElement('button');
+    stayBtn.textContent = 'このまま使う';
+    stayBtn.style.cssText = 'background:#eee;color:#222;border:1px solid #ccc;font-size:13px;padding:6px 14px;border-radius:7px;cursor:pointer';
+    stayBtn.onclick = function () { guide.remove(); };
+    btnRow.appendChild(goBtn);
+    btnRow.appendChild(stayBtn);
+    guide.appendChild(btnRow);
+    root.appendChild(guide);
   }
   setTimeout(detectUiBreakage, 400);
   $('sct-popup-bg').addEventListener('click', function (e) { if (e.target === this) closePopup(); });
