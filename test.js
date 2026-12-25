@@ -90,6 +90,15 @@ async function main() {
     const bookmarkletText = await (await fetch('http://127.0.0.1:' + port + '/bookmarklet.txt')).text();
     check('GET /bookmarklet.txt がjavascript:ローダーを返す',
       bookmarkletText.startsWith('javascript:') && bookmarkletText.includes('player.js'));
+    // 1c. HEADは本文なし、ETag再検証は304、独自サーバー選択肢は無い
+    const headRes = await fetch('http://127.0.0.1:' + port + '/player.js', { method: 'HEAD' });
+    check('HEAD /player.js は本文を返さない',
+      headRes.status === 200 && (await headRes.text()) === '' && Number(headRes.headers.get('content-length')) > 0);
+    const etag = playerJsRes.headers.get('etag');
+    const notModified = await fetch('http://127.0.0.1:' + port + '/player.js',
+      { headers: { 'If-None-Match': etag } });
+    check('ETag一致で304が返る', !!etag && notModified.status === 304);
+    check('player.jsに独自サーバー選択肢が無い', !playerJsText.includes('value="own"'));
 
     const room = 'test-room-1';
     const a = await connect(port, room, 'alice-test');
@@ -138,6 +147,7 @@ async function main() {
       () => a.messages.some(m => m.value === packet9999), 2000);
     check('未所有IDのパケットは通る', got9999);
     const packet8888 = '8888' + '2'.repeat(209);
+    await sleep(3100); // ID切替クールダウン（3秒）明け
     sendSet(b, '☁ 2', packet8888);
     const got8888 = await waitFor(
       () => a.messages.some(m => m.value === packet8888), 2000);
@@ -167,6 +177,7 @@ async function main() {
     a.ws.close();
     await sleep(400);
     const packet1234byB = '1234' + '7'.repeat(209);
+    await sleep(3100); // ID切替クールダウン明け
     sendSet(b, '☁ 5', packet1234byB);
     const got1234 = await waitFor(
       () => c.messages.some(m => m.value === packet1234byB), 2000);

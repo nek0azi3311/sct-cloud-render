@@ -20,8 +20,8 @@ Scratch Splatoon X/T 向けの避難先として、TurboWarpクラウド互換�
 
 クラウド接続先は既定で **TurboWarp公式**
 （`wss://clouddata.turbowarp.org`）なので、通常はTurboWarpの部屋に
-そのまま入れる。自前サーバー（このRender）やカスタムURLにも
-Settings から切り替えられる（避難先用。その場合は別部屋になる）。
+そのまま入れる。カスタムURLにも Settings から切り替えられる
+（その場合は別部屋になる）。
 
 ### 登録手順（コピペ全手順）
 

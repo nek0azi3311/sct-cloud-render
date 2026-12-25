@@ -13,7 +13,7 @@
  * 軽量構成。エディタや React 一式は積まない。
  *
  * クラウド接続先は既定で TurboWarp 公式（wss://clouddata.turbowarp.org）。
- * 自前サーバー（Render）やカスタムURLにも切り替えられる。
+ * カスタムURLにも切り替えられる。
  * 設定は localStorage に保存するが、保存先は起動したサイト（オリジン）ごと
  * に分かれるため、別のサイトで起動すると設定は引き継がれない。
  */
@@ -24,7 +24,6 @@
 
   var DEFAULT_PID = '925098639';
   var CLOUD_TW = 'wss://clouddata.turbowarp.org';
-  var CLOUD_OWN = 'wss://sct-cloud-render.onrender.com';
   var SCAFFOLDING_URLS = [
     'https://unpkg.com/@turbowarp/scaffolding@0.4.0/dist/scaffolding-min.js',
     'https://cdn.jsdelivr.net/npm/@turbowarp/scaffolding@0.4.0/dist/scaffolding-min.js'
@@ -56,13 +55,22 @@
         if (!s.migCompilerOn2) { s.compiler = true; s.migCompilerOn2 = true; }
       }
     } catch (e) { /* localStorage不可でも続行 */ }
+    /* 異常値（手編集・旧版・破損）でUIが壊れないよう寄せる */
+    if (typeof s.pid !== 'string' || !/^\d+$/.test(s.pid)) s.pid = '';
+    if (typeof s.username !== 'string' || !/^[A-Za-z0-9_-]{1,20}$/.test(s.username)) s.username = '';
+    if (s.cloud !== 'custom') s.cloud = 'turbowarp'; /* 旧「独自サーバー」保存値も公式へ移行 */
+    if (typeof s.customUrl !== 'string') s.customUrl = '';
+    s.fps = Math.min(250, Math.max(1, Number(s.fps) || 30));
+    s.volume = Math.min(100, Math.max(0, isFinite(Number(s.volume)) ? Number(s.volume) : 100));
+    if (s.theme !== 'dark') s.theme = 'light';
+    if (!/^#[0-9a-fA-F]{6}$/.test(s.accent || '')) s.accent = '#ff4c4c';
     return s;
   }
   function saveSettings(s) {
     try { localStorage.setItem(STORE_KEY, JSON.stringify(s)); } catch (e) { /* 保存できなくても続行 */ }
   }
   var settings = loadSettings();
-  settings.migCompilerOff = true; settings.migLimitsOff = true; settings.migCompilerOn2 = true;
+  settings.migCompilerOff = true; settings.migLimitsOff = true; settings.migCompilerOn2 = true; settings.migFps30 = true;
 
   /* プロジェクトID推測: URLクエリ ?id= / ?pid=、Scratch/TurboWarp風パス */
   function guessPid() {
@@ -294,10 +302,9 @@
         '<div class="sct-row"><label>ユーザー名<span class="desc">英数字・-・_ のみ20文字以内。自己申告で認証はありません</span></label>' +
           '<input type="text" id="sct-set-username" maxlength="20" style="width:160px"></div>' +
         '<div class="sct-section">クラウド変数</div>' +
-        '<div class="sct-row"><label>クラウド接続先<span class="desc">TurboWarp公式が既定。自前サーバーは避難先</span></label>' +
+        '<div class="sct-row"><label>クラウド接続先<span class="desc">TurboWarp公式が既定</span></label>' +
           '<select id="sct-set-cloud">' +
             '<option value="turbowarp">TurboWarp公式</option>' +
-            '<option value="own">自前サーバー (Render)</option>' +
             '<option value="custom">カスタムURL</option>' +
           '</select></div>' +
         '<div class="sct-row" id="sct-custom-row"><label>カスタムURL<span class="desc">wss:// から始まるWebSocket URL</span></label>' +
@@ -342,7 +349,7 @@
      rootはdocumentElement直下なので対象外。トグルOFFで即復帰する。 */
   var hostHideStyle = document.createElement('style');
   hostHideStyle.textContent = 'body>*{display:none!important}body>*,body>* *{animation-play-state:paused!important;transition:none!important}';
-  document.head.appendChild(hostHideStyle);
+  (document.head || document.documentElement).appendChild(hostHideStyle);
 
   function $(id) { return document.getElementById(id); }
   var statusEl = $('sct-status'), cloudDot = $('sct-clouddot'), cloudText = $('sct-cloudtext');
@@ -473,6 +480,8 @@
     settings.volume = v;
     if (Number($('sct-volume').value) !== v) $('sct-volume').value = v;
     if ($('sct-volval').textContent !== v + '%') $('sct-volval').textContent = v + '%';
+    var muteIcon = v > 0 ? '🔊' : '🔇';
+    if ($('sct-mute').textContent !== muteIcon) $('sct-mute').textContent = muteIcon;
     try {
       var ae = sc && sc.vm && sc.vm.runtime && sc.vm.runtime.audioEngine;
       if (ae && ae.inputNode && ae.inputNode.gain) {
@@ -616,10 +625,13 @@
       if (startBtn.style.display !== 'none') overlayTitle.textContent = projectMeta.title;
     }
     $('sct-overlay-author').textContent = projectMeta.author ? ('作者: ' + projectMeta.author) : '';
+    var bg = $('sct-overlay-bg');
     if (projectMeta.image) {
-      var bg = $('sct-overlay-bg');
       bg.style.backgroundImage = 'url("' + projectMeta.image.replace(/"/g, '%22') + '")';
       bg.style.display = 'block';
+    } else {
+      bg.style.backgroundImage = '';
+      bg.style.display = 'none';
     }
   }
   async function fetchMeta(pid) {
@@ -635,8 +647,13 @@
     }
     return null;
   }
+  function refreshMeta(pid) {
+    fetchMeta(pid).then(function (meta) {
+      if (settings.pid === pid) applyMeta(meta); /* 取得中にIDが変わったら捨てる */
+    }).catch(function () {});
+  }
   /* 起動直後に情報だけ先取り（失敗しても続行） */
-  fetchMeta(settings.pid).then(applyMeta).catch(function () {});
+  refreshMeta(settings.pid);
 
   /* ---------- 一時停止 / 再開 ---------- */
   var paused = false;
@@ -695,7 +712,7 @@
     setStatus('.sb3を生成中…');
     try {
       var blob = await sc.vm.saveProjectSb3();
-      var name = ((projectMeta && projectMeta.title) || settings.pid).replace(/[\\/:*?"<>|]/g, '_');
+      var name = ((projectMeta && projectMeta.title) || settings.pid).replace(/[\\/:*?"<>|]/g, '_').trim() || settings.pid;
       var a = document.createElement('a');
       a.href = URL.createObjectURL(blob);
       a.download = name + '.sb3';
@@ -720,7 +737,7 @@
       script.onload = function () { if (!done) { done = true; clearTimeout(timer); resolve(); } };
       script.onerror = function () { if (!done) { done = true; clearTimeout(timer); reject(new Error('load error')); } };
       script.src = url;
-      document.head.appendChild(script);
+      (document.head || document.documentElement).appendChild(script);
     });
   }
   async function loadScaffolding() {
@@ -767,13 +784,13 @@
   }
 
   function cloudUrl() {
-    if (settings.cloud === 'own') return CLOUD_OWN;
     if (settings.cloud === 'custom') return settings.customUrl.trim();
     return CLOUD_TW;
   }
 
   /* ---------- 実行 ---------- */
   var sc = null, running = false, projectLoaded = false, currentCloud = null;
+  var pendingRestart = false; /* 読み込み中にIDが変わったら完了後に読み直す */
 
   var lastRuntimeKey = null;
   function applyRuntimeSettings() {
@@ -918,6 +935,9 @@
       setStatus('開始（クラウド接続待ち）');
     } catch (e) {
       projectLoaded = false;
+      /* 失敗したVMのボタンが有効なまま残らないようにする */
+      flagBtn.disabled = true; stopBtn.disabled = true; pauseBtn.disabled = true;
+      paused = false; setPausedUI();
       var msg = e && e.message ? e.message : String(e);
       showOverlay('読み込みに失敗しました',
         msg.replace(/\n/g, '<br>') +
@@ -928,6 +948,7 @@
     } finally {
       running = false;
       startBtn.disabled = false;
+      if (pendingRestart) { pendingRestart = false; start(); }
     }
   }
 
@@ -992,8 +1013,11 @@
       /* 再読み込みはプロジェクトID変更時だけ */
       $('sct-title').textContent = 'プロジェクト ' + settings.pid;
       projectMeta = null;
-      fetchMeta(settings.pid).then(applyMeta).catch(function () {});
-      if (projectLoaded || sc) {
+      refreshMeta(settings.pid);
+      if (running) {
+        pendingRestart = true;
+        setStatus('読み込み完了後に新しいプロジェクトIDで読み直します');
+      } else if (projectLoaded || sc) {
         projectLoaded = false;
         start();
       } else {
@@ -1020,7 +1044,7 @@
     var prevCloud = settings.cloud, prevCustom = settings.customUrl;
     for (var k in DEFAULT_SETTINGS) settings[k] = DEFAULT_SETTINGS[k];
     settings.pid = pid; settings.username = username;
-    settings.migCompilerOff = true; settings.migLimitsOff = true; settings.migCompilerOn2 = true;
+    settings.migCompilerOff = true; settings.migLimitsOff = true; settings.migCompilerOn2 = true; settings.migFps30 = true;
     saveSettings(settings);
     applyTheme(); applyLarge(); applyVolume(); applyRuntimeSettings(); applyLite();
     syncModalFromSettings();

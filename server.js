@@ -60,11 +60,15 @@ const stats = {
   disconnects: { protocol: 0 },
 };
 const rooms = new Map(); // roomId -> { vars:Map, clients:Set, dirty:Map, owners:Map(id->client), emptySince }
+const allClients = new Set();
 let totalClients = 0;
+let storedBytes = 0; /* 全部屋の変数値の合計文字数（メモリ保護） */
+const MAX_STORED_BYTES = 256 * 1024 * 1024;
 
 /* ===== WebSocket フレーム送信 ===== */
 function sendFrame(sock, op, payload) {
   if (sock.destroyed) return;
+  if (sock.writableLength > 8 * 1024 * 1024) { sock.destroy(); return; }
   let h;
   if (payload.length < 126) h = Buffer.from([0x80 | op, payload.length]);
   else if (payload.length < 65536) { h = Buffer.alloc(4); h[0] = 0x80 | op; h[1] = 126; h.writeUInt16BE(payload.length, 2); }
@@ -72,10 +76,16 @@ function sendFrame(sock, op, payload) {
   sock.write(Buffer.concat([h, payload]));
 }
 function sendJson(sock, obj) { sendFrame(sock, 1, Buffer.from(JSON.stringify(obj))); }
-function closeWith(sock, code) {
+function closeWith(sock, code, c) {
+  if (c) {
+    if (c.closing) return;
+    c.closing = true; /* 以後の受信データは処理しない */
+  }
   const p = Buffer.alloc(2); p.writeUInt16BE(code, 0);
   sendFrame(sock, 8, p);
   sock.end();
+  /* 相手がFINを返さなくてもスロット・所有IDを解放できるよう強制終了 */
+  setTimeout(() => { try { sock.destroy(); } catch { /* 無視 */ } }, 5000).unref();
 }
 
 /* ===== 検証ヘルパー ===== */
@@ -118,13 +128,22 @@ function serveStatic(req, res, st, contentType, cors) {
   const headers = { 'Content-Type': contentType, 'ETag': st.etag,
                     'Cache-Control': 'public, max-age=300, must-revalidate', 'Vary': 'Accept-Encoding' };
   if (cors) headers['Access-Control-Allow-Origin'] = '*';
-  if (req.headers['if-none-match'] === st.etag) { res.writeHead(304, headers); res.end(); return; }
-  if (/\bgzip\b/.test(req.headers['accept-encoding'] || '')) {
+  const acceptGzip0 = /(?:^|,)\s*gzip\s*(?:;\s*q\s*=\s*([0-9.]+))?/.test(req.headers['accept-encoding'] || '')
+    && !/(?:^|,)\s*gzip\s*;\s*q\s*=\s*0(?:\.0+)?\s*(?:,|$)/.test(req.headers['accept-encoding'] || '');
+  if (acceptGzip0) headers['ETag'] = st.etag.replace(/"$/, '-gz"');
+  const inm = req.headers['if-none-match'];
+  if (inm && inm.split(',').some(t => { t = t.trim().replace(/^W\//, ''); return t === '*' || t === headers['ETag']; })) {
+    res.writeHead(304, headers); res.end(); return;
+  }
+  const acceptGzip = /(?:^|,)\s*gzip\s*(?:;\s*q\s*=\s*([0-9.]+))?/.test(req.headers['accept-encoding'] || '')
+    && !/(?:^|,)\s*gzip\s*;\s*q\s*=\s*0(?:\.0+)?\s*(?:,|$)/.test(req.headers['accept-encoding'] || '');
+  const headOnly = req.method === 'HEAD';
+  if (acceptGzip) {
     headers['Content-Encoding'] = 'gzip'; headers['Content-Length'] = st.gz.length;
-    res.writeHead(200, headers); res.end(st.gz);
+    res.writeHead(200, headers); res.end(headOnly ? undefined : st.gz);
   } else {
     headers['Content-Length'] = st.buf.length;
-    res.writeHead(200, headers); res.end(st.buf);
+    res.writeHead(200, headers); res.end(headOnly ? undefined : st.buf);
   }
 }
 
@@ -160,7 +179,7 @@ const srv = http.createServer((req, res) => {
 });
 
 /* ===== WebSocket 接続処理 ===== */
-srv.on('upgrade', (req, sock) => {
+srv.on('upgrade', (req, sock, head) => {
   const key = req.headers['sec-websocket-key'];
   if (!key || totalClients >= MAX_CLIENTS_TOTAL) { sock.destroy(); return; }
   const accept = crypto.createHash('sha1')
@@ -169,11 +188,12 @@ srv.on('upgrade', (req, sock) => {
   sock.setNoDelay(true);
 
   totalClients++;
-  const c = { sock, room: null, user: null, ownedId: null, closed: false };
+  const c = { sock, room: null, user: null, ownedId: null, closed: false, closing: false, lastSeen: Date.now(), lastIdAt: 0 };
+  allClients.add(c);
   console.log('clients', totalClients);
 
   const handshakeTimer = setTimeout(() => {
-    if (!c.room) { stats.disconnects.protocol++; closeWith(sock, 4002); }
+    if (!c.room) { stats.disconnects.protocol++; closeWith(sock, 4002, c); }
   }, HANDSHAKE_TIMEOUT_MS);
 
   let buf = Buffer.alloc(0), frag = [], fragBytes = 0;
@@ -181,6 +201,7 @@ srv.on('upgrade', (req, sock) => {
   function cleanup() {
     if (c.closed) return;
     c.closed = true;
+    allClients.delete(c);
     clearTimeout(handshakeTimer);
     totalClients--;
     if (c.room && rooms.has(c.room)) {
@@ -191,23 +212,24 @@ srv.on('upgrade', (req, sock) => {
       r.clients.delete(c);
       if (r.clients.size === 0) r.emptySince = Date.now();
     }
+    c.room = null;
     console.log('clients', totalClients);
   }
 
   function handleHandshake(o) {
     if (c.room) { stats.dropped.protocol++; return; } // 二重handshakeは無視
     if (!validProjectId(o.project_id) || !validUsername(o.user)) {
-      stats.disconnects.protocol++; closeWith(sock, 4002); return;
+      stats.disconnects.protocol++; closeWith(sock, 4002, c); return;
     }
     const roomId = String(o.project_id);
     let r = rooms.get(roomId);
     if (!r) {
-      if (rooms.size >= MAX_ROOMS) { stats.disconnects.protocol++; closeWith(sock, 4003); return; }
+      if (rooms.size >= MAX_ROOMS) { stats.disconnects.protocol++; closeWith(sock, 4003, c); return; }
       r = { vars: new Map(), clients: new Set(), dirty: new Map(), owners: new Map(), emptySince: null };
       rooms.set(roomId, r);
     }
     if (r.clients.size >= MAX_CLIENTS_PER_ROOM) {
-      stats.disconnects.protocol++; closeWith(sock, 4003); return;
+      stats.disconnects.protocol++; closeWith(sock, 4003, c); return;
     }
     c.room = roomId; c.user = o.user;
     r.clients.add(c);
@@ -219,7 +241,7 @@ srv.on('upgrade', (req, sock) => {
 
   function handleSet(o) {
     if (!c.room) { // handshake前の書き込みはプロトコル違反として切断
-      stats.disconnects.protocol++; closeWith(sock, 4002); return;
+      stats.disconnects.protocol++; closeWith(sock, 4002, c); return;
     }
     if (typeof o.name !== 'string' || o.name.length === 0 || o.name.length > 256) {
       stats.dropped.value++; return;
@@ -240,6 +262,12 @@ srv.on('upgrade', (req, sock) => {
         return;
       }
       if (c.ownedId !== id) {
+        // ID切替は3秒に1回まで（1接続で複数IDを回転させる量産防止）
+        if (c.ownedId !== null && Date.now() - c.lastIdAt < 3000) {
+          stats.dropped.idOwned++;
+          return;
+        }
+        c.lastIdAt = Date.now();
         // 未所有IDへの切替を許可（旗押し直し等）。古い所有は解放する。
         // これにより1接続が同時に名乗れるIDは常に1つだけになる。
         if (c.ownedId !== null && r.owners.get(c.ownedId) === c) r.owners.delete(c.ownedId);
@@ -248,14 +276,22 @@ srv.on('upgrade', (req, sock) => {
       }
     }
 
+    const prevLen = r.vars.has(o.name) ? r.vars.get(o.name).length : 0;
+    if (storedBytes - prevLen + value.length > MAX_STORED_BYTES) {
+      stats.dropped.value++;
+      return;
+    }
     if (!r.vars.has(o.name)) {
       // 変数上限超過時は最古（作成順）の変数を追い出す（TurboWarp方式）
       while (r.vars.size >= MAX_VARS_PER_ROOM) {
         const oldest = r.vars.keys().next().value;
+        storedBytes -= r.vars.get(oldest).length;
         r.vars.delete(oldest);
         r.dirty.delete(oldest);
       }
     }
+    storedBytes += value.length - prevLen;
+    r.vars.delete(o.name); /* LRU: 更新した変数を最新扱いにして追い出し対象から外す */
     r.vars.set(o.name, value);
     if (r.dirty.has(o.name)) stats.coalesced++;
     r.dirty.set(o.name, { value, from: c });
@@ -266,6 +302,7 @@ srv.on('upgrade', (req, sock) => {
     if (!c.room || typeof o.name !== 'string') return;
     const r = rooms.get(c.room);
     if (!r) return;
+    if (r.vars.has(o.name)) storedBytes -= r.vars.get(o.name).length;
     r.vars.delete(o.name);
     r.dirty.delete(o.name);
   }
@@ -280,33 +317,45 @@ srv.on('upgrade', (req, sock) => {
       else if (o.method === 'set' || o.method === 'create') handleSet(o);
       else if (o.method === 'delete') handleDelete(o);
       else stats.dropped.protocol++;
-      if (c.closed) return;
+      if (c.closed || c.closing) return;
     }
   }
 
   sock.on('data', d => {
+    if (c.closed || c.closing) return;
+    c.lastSeen = Date.now();
     buf = Buffer.concat([buf, d]);
     while (buf.length >= 2) {
       const fin = !!(buf[0] & 0x80), op = buf[0] & 15, masked = !!(buf[1] & 0x80);
+      if (buf[0] & 0x70) { stats.disconnects.protocol++; closeWith(sock, 4002, c); return; } // RSV未交渉
       let len = buf[1] & 127, off = 2;
       if (len === 126) { if (buf.length < 4) return; len = buf.readUInt16BE(2); off = 4; }
       else if (len === 127) { if (buf.length < 10) return; len = Number(buf.readBigUInt64BE(2)); off = 10; }
-      if (len > MAX_FRAME_BYTES) { stats.disconnects.protocol++; closeWith(sock, 4009); return; }
+      if (len > MAX_FRAME_BYTES) { stats.disconnects.protocol++; closeWith(sock, 4009, c); return; }
       const maskOff = off; if (masked) off += 4;
       if (buf.length < off + len) return;
       const p = Buffer.from(buf.subarray(off, off + len));
       const mask = masked ? Buffer.from(buf.subarray(maskOff, maskOff + 4)) : null;
       buf = buf.subarray(off + len);
       if (!masked) { // クライアント→サーバーのフレームはマスク必須（RFC 6455）
-        stats.disconnects.protocol++; closeWith(sock, 4002); return;
+        stats.disconnects.protocol++; closeWith(sock, 4002, c); return;
       }
       for (let i = 0; i < p.length; i++) p[i] ^= mask[i % 4];
+      if (op >= 8 && (!fin || p.length > 125)) { // 制御フレームは断片化不可・125バイト以下
+        stats.disconnects.protocol++; closeWith(sock, 4002, c); return;
+      }
+      if ((op === 1 || op === 2) && frag.length) { // 断片化途中の新規データフレーム
+        stats.disconnects.protocol++; closeWith(sock, 4002, c); return;
+      }
+      if (op === 0 && !frag.length) { // 継続フレーム単独
+        stats.disconnects.protocol++; closeWith(sock, 4002, c); return;
+      }
       if (op === 9) { sendFrame(sock, 10, p); continue; }       // ping -> pong
       if (op === 10) continue;                                    // pong
-      if (op === 8) { sendFrame(sock, 8, p.subarray(0, 2)); sock.end(); continue; }
+      if (op === 8) { sendFrame(sock, 8, p.subarray(0, 2)); sock.end(); cleanup(); return; }
       if (op === 1 || op === 2 || op === 0) {
         fragBytes += p.length;
-        if (fragBytes > MAX_FRAME_BYTES) { stats.disconnects.protocol++; closeWith(sock, 4009); return; }
+        if (fragBytes > MAX_FRAME_BYTES) { stats.disconnects.protocol++; closeWith(sock, 4009, c); return; }
         frag.push(p);
         if (!fin) continue;
         const text = Buffer.concat(frag).toString('utf8');
@@ -314,29 +363,35 @@ srv.on('upgrade', (req, sock) => {
         handleMessage(text);
         if (c.closed) return;
       } else {
-        stats.disconnects.protocol++; closeWith(sock, 4002); return;
+        stats.disconnects.protocol++; closeWith(sock, 4002, c); return;
       }
     }
   });
   sock.on('close', cleanup);
   sock.on('error', cleanup);
+  if (head && head.length) sock.emit('data', head);
 });
 
 /* 100msごとに、変数ごとの最新値を「最後に書いた本人以外」へ配信する。 */
 setInterval(() => {
   const now = Date.now();
+  for (const c of allClients) {
+    if (!c.closing && now - c.lastSeen > 120000) { try { c.sock.destroy(); } catch { /* 無視 */ } }
+  }
   for (const [roomId, r] of rooms) {
     if (r.dirty.size) {
       const items = [...r.dirty.entries()];
       r.dirty.clear();
       for (const [name, d] of items) {
+        const payload = Buffer.from(JSON.stringify({ method: 'set', name, value: d.value }));
         for (const x of r.clients) {
-          if (x !== d.from && !x.closed) { sendJson(x.sock, { method: 'set', name, value: d.value }); stats.delivered++; }
+          if (x !== d.from && !x.closed) { sendFrame(x.sock, 1, payload); stats.delivered++; }
         }
       }
     }
     // 無人部屋は一定時間で破棄（部屋数上限の占有防止。Recordsも消える）
     if (r.clients.size === 0 && r.emptySince !== null && now - r.emptySince > EMPTY_ROOM_TTL_MS) {
+      for (const v of r.vars.values()) storedBytes -= v.length;
       rooms.delete(roomId);
     }
   }
@@ -346,4 +401,7 @@ srv.listen(PORT, '0.0.0.0', () => {
   console.log('sct-cloud listening port', srv.address().port);
 });
 
-process.on('SIGTERM', () => srv.close(() => process.exit(0)));
+process.on('SIGTERM', () => {
+  srv.close(() => process.exit(0));
+  setTimeout(() => process.exit(0), 5000).unref();
+});
