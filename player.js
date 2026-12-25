@@ -446,8 +446,9 @@
       if (rr.width < window.innerWidth - 4 || rr.height < window.innerHeight - 4) reasons.push('全体が画面を覆っていない');
     } catch (e) { /* 測定失敗は無視 */ }
     if (!reasons.length) return;
-    showPopup('このページでは表示が崩れる可能性があります（' + reasons.join('・') + '）。専用ページで開くと正常に表示されます。',
-      'https://sct-cloud-render.onrender.com/?pid=' + encodeURIComponent(settings.pid));
+    if (confirm('このページでは表示が崩れる可能性があります（' + reasons.join('・') + '）。\n専用ページで開くと正常に表示されます。\n\nOK: 専用ページへ移動 / キャンセル: このまま使う')) {
+      location.href = 'https://sct-cloud-render.onrender.com/?pid=' + encodeURIComponent(settings.pid);
+    }
   }
   setTimeout(detectUiBreakage, 400);
   $('sct-popup-bg').addEventListener('click', function (e) { if (e.target === this) closePopup(); });
