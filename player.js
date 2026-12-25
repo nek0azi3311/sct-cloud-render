@@ -550,6 +550,15 @@
       return false;
     }
   }
+  /* 公式アドオン互換: Alt+X で一時停止/再開 */
+  document.addEventListener('keydown', function (e) {
+    if (!e.altKey || e.ctrlKey || e.metaKey) return;
+    if (e.key !== 'x' && e.key !== 'X') return;
+    var t = e.target;
+    if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.tagName === 'SELECT')) return;
+    e.preventDefault();
+    if (!pauseBtn.disabled) pauseBtn.click();
+  });
   pauseBtn.onclick = function () {
     if (!sc || !sc.vm || !sc.vm.runtime) { setStatus('まだ開始していません'); return; }
     if (paused) {
@@ -744,7 +753,11 @@
       stopBtn.disabled = false;
       pauseBtn.disabled = false;
       paused = false; setPausedUI();
-      flagBtn.onclick = function () { resumeRuntime(); sc.vm.greenFlag(); applyVolume(); };
+      flagBtn.onclick = function (e) {
+        /* 公式アドオン互換: Ctrl/Cmd+旗クリックでミュート切替 */
+        if (e && (e.ctrlKey || e.metaKey)) { $('sct-mute').click(); return; }
+        resumeRuntime(); sc.vm.greenFlag(); applyVolume();
+      };
       stopBtn.onclick = function () { resumeRuntime(); sc.vm.stopAll(); };
       setStatus('開始（クラウド接続待ち）');
     } catch (e) {
