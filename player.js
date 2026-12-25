@@ -35,7 +35,7 @@
   var DEFAULT_SETTINGS = {
     pid: '', username: '', cloud: 'turbowarp', customUrl: '',
     fps: 30, interpolation: false, turbo: false, hqpen: false, large: false, volume: 100, theme: 'light', accent: '#ff4c4c', showFps: true,
-    compiler: false, warpTimer: false, migCompilerOff: false, infiniteClones: false, miscLimits: false, fencing: false, migLimitsOff: false, lite: true
+    compiler: true, warpTimer: false, migCompilerOff: false, migCompilerOn2: false, infiniteClones: false, miscLimits: false, fencing: false, migLimitsOff: false, lite: true
   };
   function loadSettings() {
     var s = {};
@@ -49,6 +49,9 @@
            旧既定で保存されたオンを一度だけオフに戻す。以後は本人の切替を尊重。 */
         if (!s.migCompilerOff) { s.compiler = false; s.warpTimer = false; s.migCompilerOff = true; }
         if (!s.migLimitsOff) { s.miscLimits = false; s.fencing = false; s.migLimitsOff = true; }
+        /* 方針変更（2026-12-25）: コンパイラだけ既定オンに戻す。一度だけオンへ移行し、
+           以後は本人の切替を尊重。Warpタイマー/フェンシング/その他の制限は既定オフのまま。 */
+        if (!s.migCompilerOn2) { s.compiler = true; s.migCompilerOn2 = true; }
       }
     } catch (e) { /* localStorage不可でも続行 */ }
     return s;
@@ -57,6 +60,7 @@
     try { localStorage.setItem(STORE_KEY, JSON.stringify(s)); } catch (e) { /* 保存できなくても続行 */ }
   }
   var settings = loadSettings();
+  settings.migCompilerOff = true; settings.migLimitsOff = true; settings.migCompilerOn2 = true;
 
   /* プロジェクトID推測: URLクエリ ?id= / ?pid=、Scratch/TurboWarp風パス */
   function guessPid() {
@@ -175,11 +179,15 @@
     '#sct-info-foot{padding:12px 20px;border-top:1px solid var(--sct-border);display:flex;gap:10px;flex-wrap:wrap}',
     '.sct-info-btn{white-space:nowrap;background:#4c97ff;color:#fff;border:0;font-weight:700;font-size:13px;padding:9px 16px;border-radius:8px;cursor:pointer;text-decoration:none}',
     '#sct-set-accent{width:40px;height:28px;border:1px solid var(--sct-border);border-radius:6px;background:none;cursor:pointer;padding:2px}',
-    /* 軽量モード: 影・ぼかし・アニメーションを切ってGPU/コンポジット負荷を下げる */
-    '#sct-root.sct-lite #sct-menubar,#sct-root.sct-lite #sct-stage,#sct-root.sct-lite #sct-modal,' +
-    '#sct-root.sct-lite #sct-info,#sct-root.sct-lite #sct-startbtn{box-shadow:none}',
-    '#sct-root.sct-lite #sct-overlay-bg{filter:none;opacity:.25}',
-    '#sct-root.sct-lite *{transition:none!important;animation:none!important}'
+    /* グラフィックは開始前・静的部分で凝る（プレイ中常時描画には重い効果を入れない。
+       開始後オーバーレイはDOMから外れるので、ぼかし/影/遷移はプレイに影響しない） */
+    '#sct-menubar{background:linear-gradient(180deg,color-mix(in srgb,var(--sct-accent) 82%,#fff),var(--sct-accent))}',
+    '#sct-modal-head,#sct-info-head{background:linear-gradient(180deg,color-mix(in srgb,var(--sct-accent) 82%,#fff),var(--sct-accent))}',
+    '#sct-overlay{background:radial-gradient(ellipse at center,transparent 0%,rgba(0,0,0,.18) 100%),var(--sct-overlay)}',
+    '#sct-overlay .big{font-size:22px;letter-spacing:.4px;text-shadow:0 1px 8px rgba(0,0,0,.18)}',
+    '#sct-startbtn{background:linear-gradient(180deg,#5fd068,#43a94c);box-shadow:0 4px 14px rgba(76,191,86,.45),inset 0 1px 0 rgba(255,255,255,.35);transition:transform .12s,box-shadow .12s}',
+    '#sct-startbtn:hover{background:linear-gradient(180deg,#6bd876,#4cbf56);transform:translateY(-1px) scale(1.03);box-shadow:0 6px 18px rgba(76,191,86,.55),inset 0 1px 0 rgba(255,255,255,.35)}',
+    '#sct-startbtn:active{transform:translateY(0) scale(.99)}'
   ].join('\n');
 
   function flagSvg() {
@@ -263,7 +271,7 @@
         '<div class="sct-row"><label>フェンシング<span class="desc">スプライトを画面内に留める</span></label>' +
           '<span class="sct-switch"><input type="checkbox" id="sct-set-fencing"><span class="track"></span></span></div>' +
         '<div class="sct-section">見た目</div>' +
-        '<div class="sct-row"><label>軽量モード<span class="desc">影・ぼかし・元ページの描画・内部解像度を抑える</span></label>' +
+        '<div class="sct-row"><label>軽量モード<span class="desc">元ページの描画・内部解像度・FPS更新を抑える（見た目はそのまま）</span></label>' +
           '<span class="sct-switch"><input type="checkbox" id="sct-set-lite"><span class="track"></span></span></div>' +
         '<div class="sct-row"><label>ダークモード<span class="desc">背景と設定画面を暗くする</span></label>' +
           '<span class="sct-switch"><input type="checkbox" id="sct-set-dark"><span class="track"></span></span></div>' +
@@ -433,10 +441,9 @@
     fpsEl.style.display = settings.showFps ? '' : 'none';
     applyFpsMeter();
   }
-  /* 軽量モード（既定オン）: 影/ぼかし/アニメーション無効、元ページ描画停止、
-     FPS更新間引き、内部解像度上限（renderer.resize側で適用）。 */
+  /* 軽量モード（既定オン）: プレイ中の実負荷だけを削る。元ページ描画停止、
+     FPS更新間引き、内部解像度上限（renderer.resize側で適用）。見た目は削らない。 */
   function applyLite() {
-    root.classList.toggle('sct-lite', !!settings.lite);
     hostHideStyle.disabled = !settings.lite;
     if (settings.lite) {
       /* 元ページの動画/音声も止める（再開はしない。戻るときは再読み込み前提） */
@@ -870,6 +877,7 @@
     var pid = settings.pid, username = settings.username;
     for (var k in DEFAULT_SETTINGS) settings[k] = DEFAULT_SETTINGS[k];
     settings.pid = pid; settings.username = username;
+    settings.migCompilerOff = true; settings.migLimitsOff = true; settings.migCompilerOn2 = true;
     saveSettings(settings);
     applyTheme(); applyLarge(); applyVolume(); applyRuntimeSettings(); applyLite();
     syncModalFromSettings();
