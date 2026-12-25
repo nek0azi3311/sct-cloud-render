@@ -75,9 +75,9 @@
 
   /* ---------- UI構築（TurboWarp風レイアウトを自前CSSで再現） ---------- */
   var css = [
-    '#sct-root{--sct-accent:#ff4c4c;--sct-bg:#e9f1fc;--sct-panel:#fff;--sct-text:#575e75;--sct-muted:#8a93ad;--sct-border:#d9e2f2;--sct-overlay:rgba(255,255,255,.92);position:fixed;inset:0;z-index:2147483647;background:var(--sct-bg);color:var(--sct-text);',
-    '#sct-root.sct-dark{--sct-bg:#171a21;--sct-panel:#232733;--sct-text:#d7dce8;--sct-muted:#8b93a7;--sct-border:#363d4f;--sct-overlay:rgba(23,26,33,.92)}',
+    '#sct-root{--sct-accent:#ff4c4c;--sct-bg:#e9f1fc;--sct-panel:#fff;--sct-text:#575e75;--sct-muted:#8a93ad;--sct-border:#d9e2f2;--sct-overlay:rgba(255,255,255,.92);position:fixed;inset:0;z-index:2147483647;background:var(--sct-bg);color:var(--sct-text);' +
     'font-family:"Helvetica Neue",Helvetica,Arial,sans-serif;display:flex;flex-direction:column;overflow:hidden}',
+    '#sct-root.sct-dark{--sct-bg:#171a21;--sct-panel:#232733;--sct-text:#d7dce8;--sct-muted:#8b93a7;--sct-border:#363d4f;--sct-overlay:rgba(23,26,33,.92)}',
     '#sct-root *{box-sizing:border-box}',
     /* 赤いメニューバー */
     '#sct-menubar{background:var(--sct-accent);color:#fff;display:flex;align-items:center;gap:4px;',
