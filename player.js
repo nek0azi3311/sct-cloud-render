@@ -334,7 +334,7 @@
   /* 軽量モード用: 元ページ（body直下）の描画・アニメーションを止める。
      rootはdocumentElement直下なので対象外。トグルOFFで即復帰する。 */
   var hostHideStyle = document.createElement('style');
-  hostHideStyle.textContent = 'body>*{display:none!important}';
+  hostHideStyle.textContent = 'body>*{display:none!important}body>*,body>* *{animation-play-state:paused!important;transition:none!important}';
   document.head.appendChild(hostHideStyle);
 
   function $(id) { return document.getElementById(id); }
@@ -432,16 +432,8 @@
     }
   }
   applyLarge();
-  /* 窓リサイズでもcanvasをステージ枠に追従させる（射程拡張防止） */
-  var resizeTimer = null;
-  window.addEventListener('resize', function () {
-    if (resizeTimer) clearTimeout(resizeTimer);
-    resizeTimer = setTimeout(function () {
-      if (typeof sc !== 'undefined' && sc && typeof sc.relayout === 'function') {
-        try { sc.relayout(); } catch (e) { /* 無視 */ }
-      }
-    }, 120);
-  });
+  /* 窓リサイズ時の再レイアウトは scaffolding 自身が window resize で行う。
+     ここで重ねて呼ぶと canvas 再確保が二重になるので呼ばない。 */
   $('sct-fullscreen').onclick = function () {
     settings.large = !settings.large;
     saveSettings(settings);
@@ -529,26 +521,21 @@
     $('sct-mute').textContent = Number(settings.volume) > 0 ? '🔊' : '🔇';
   };
 
-  /* FPS表示（rAF実測）。表示OFF時はrAF自体を止める。
-     更新間隔は通常500ms、軽量モードでは1000ms。値が変わった時だけ書く。 */
-  /* fpsRaf等はapplyThemeの初回呼び出しで先に使われるため、ここで初期化し直さない */
+  /* FPS表示: 自前rAFループは回さず、renderer.draw の呼び出し回数を数えて
+     1秒ごとに表示する（表示OFF時はタイマーも止める）。
+     fpsRaf等はapplyThemeの初回呼び出しで先に使われるため、ここで初期化し直さない */
   fpsRaf = fpsRaf || 0; fpsFrames = fpsFrames || 0; fpsLast = fpsLast || 0;
-  function fpsTick(now) {
-    fpsFrames++;
-    var interval = settings.lite ? 1000 : 500;
-    if (now - fpsLast >= interval) {
-      var text = Math.round(fpsFrames * 1000 / (now - fpsLast)) + ' FPS';
-      if (fpsEl.textContent !== text) fpsEl.textContent = text;
-      fpsFrames = 0; fpsLast = now;
-    }
-    fpsRaf = requestAnimationFrame(fpsTick);
-  }
   function applyFpsMeter() {
     if (settings.showFps && !fpsRaf) {
       fpsFrames = 0; fpsLast = performance.now();
-      fpsRaf = requestAnimationFrame(fpsTick);
+      fpsRaf = setInterval(function () {
+        var now = performance.now();
+        var text = Math.round(fpsFrames * 1000 / Math.max(1, now - fpsLast)) + ' FPS';
+        if (fpsEl.textContent !== text) fpsEl.textContent = text;
+        fpsFrames = 0; fpsLast = now;
+      }, 1000);
     } else if (!settings.showFps && fpsRaf) {
-      cancelAnimationFrame(fpsRaf);
+      clearInterval(fpsRaf);
       fpsRaf = 0;
     }
   }
@@ -762,9 +749,17 @@
   /* ---------- 実行 ---------- */
   var sc = null, running = false, projectLoaded = false, currentCloud = null;
 
+  var lastRuntimeKey = null;
   function applyRuntimeSettings() {
     $('sct-turbo-ind').style.display = settings.turbo ? '' : 'none';
     if (!sc) return;
+    /* 同じ値の再適用はしない（setCompilerOptionsは全キャッシュ破棄＝
+       再コンパイルのヒッチになるため、変わった時だけ呼ぶ） */
+    var key = [settings.fps, settings.interpolation, settings.turbo, settings.compiler,
+      settings.warpTimer, settings.infiniteClones, settings.miscLimits, settings.fencing,
+      settings.hqpen].join('|');
+    if (key === lastRuntimeKey) { applyVolume(); return; }
+    lastRuntimeKey = key;
     try { sc.vm.setFramerate(Number(settings.fps) || 30); } catch (e) { /* 未対応でも続行 */ }
     try { sc.vm.setInterpolation(!!settings.interpolation); } catch (e) { /* 同上 */ }
     try { sc.vm.setTurboMode(!!settings.turbo); } catch (e) { /* 同上 */ }
@@ -809,6 +804,10 @@
 
       if (sc) {
         try { sc.vm.stopAll(); } catch (e) { /* 無視 */ }
+        /* 旧VMのフレームループを止める（止めないと再読み込みのたびに
+           空回りするランタイムが積み重なってラグになる） */
+        try { sc.vm.quit(); } catch (e) { /* 無視 */ }
+        lastRuntimeKey = null;
         var old = $('sct-stage').querySelectorAll(':scope > *:not(#sct-overlay)');
         Array.prototype.forEach.call(old, function (el) { el.remove(); });
       }
@@ -817,24 +816,38 @@
       sc.editableLists = false; sc.shouldConnectPeripherals = false;
       sc.setup();
       /* 軽量モードの内部解像度上限: renderer.resizeは表示サイズ×DPRで
-         canvasを作るため、大画面×高DPRでは巨大canvasになる。軽量時は
-         canvas幅1280pxを上限に縮小して渡す（見た目はCSSで引き伸ばし）。
+         canvasを作るため、大画面×高DPRでは巨大canvasになり塗り面積で
+         ラグる。軽量時は canvas幅960px・実効DPR1.25 を上限に縮小して
+         渡す（見た目はCSSで引き伸ばし）。同じ寸法の再指定は素通ししない。
          変数モニター用overlayの寸法は元の表示サイズに戻してずれを防ぐ。 */
       if (sc.renderer && typeof sc.renderer.resize === 'function') {
         var origResize = sc.renderer.resize.bind(sc.renderer);
+        var lastResizeKey = null;
         sc.renderer.resize = function (w, h) {
+          var tw = w, th = h;
           if (settings.lite) {
             var dpr = window.devicePixelRatio || 1;
-            var scale = Math.min(1, 1280 / Math.max(1, w * dpr));
-            origResize(w * scale, h * scale);
+            var scale = Math.min(1, 960 / Math.max(1, w * dpr), 1.25 / dpr);
+            tw = Math.max(1, Math.round(w * scale));
+            th = Math.max(1, Math.round(h * scale));
+          }
+          var rkey = tw + 'x' + th + '|' + (settings.lite ? 1 : 0);
+          if (rkey === lastResizeKey) return;
+          lastResizeKey = rkey;
+          origResize(tw, th);
+          if (settings.lite && (tw !== w || th !== h)) {
             try {
               var oc = sc.renderer.overlayContainer;
-              if (oc && scale < 1) { oc.style.width = w + 'px'; oc.style.height = h + 'px'; }
+              if (oc) { oc.style.width = w + 'px'; oc.style.height = h + 'px'; }
             } catch (e) { /* 無視 */ }
-            return;
           }
-          origResize(w, h);
         };
+      }
+      /* FPS計測用に draw 回数を数える（自前rAFは回さない） */
+      if (sc.renderer && typeof sc.renderer.draw === 'function' && !sc.renderer.__sctDrawCounted) {
+        var origDraw = sc.renderer.draw.bind(sc.renderer);
+        sc.renderer.__sctDrawCounted = true;
+        sc.renderer.draw = function () { fpsFrames++; return origDraw(); };
       }
       sc.appendTo(stageEl);
       var AT = sc.storage.AssetType;
@@ -856,6 +869,9 @@
       currentCloud = cloud;
       sc.addCloudProvider(cloud);
 
+      /* コンパイラ/FPS等はプロジェクト読み込み前に適用する（公式と同じ順序。
+         読み込み後だと初回スレッドが旧設定でコンパイルされ得る） */
+      applyRuntimeSettings();
       showOverlay('読み込み中…', 'プロジェクトを展開しています。', false);
       setStatus('読み込み中…');
       await sc.loadProject(proj.data);
