@@ -45,7 +45,11 @@ Settings から切り替えられる（避難先用。その場合は別部屋�
 1. `https://sct-cloud-render.onrender.com/player.js`（Render）
 2. `https://cdn.jsdelivr.net/gh/nek0azi3311/sct-cloud-render@main/player.js`
    （jsDelivr経由でGitHubリポジトリを配信。反映に遅延する場合がある）
-3. `https://nek0azi3311.github.io/sct-cloud-render/player.js`
+3. `https://cdn.statically.io/gh/nek0azi3311/sct-cloud-render@main/player.js`
+   （Statically経由。反映に遅延する場合がある）
+4. `https://raw.githack.com/nek0azi3311/sct-cloud-render/main/player.js`
+   （GitHack経由。反映に遅延する場合がある）
+5. `https://nek0azi3311.github.io/sct-cloud-render/player.js`
    （GitHub Pages。有効化されている場合のみ。GitHubはフィルタで
    開けない人が多いので優先度は最後）
 
