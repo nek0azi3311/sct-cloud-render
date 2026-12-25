@@ -34,7 +34,7 @@
  *   GET /stats   -> 集計のみのJSON
  */
 'use strict';
-const http = require('http'), crypto = require('crypto'), fs = require('fs'), path = require('path');
+const http = require('http'), crypto = require('crypto'), fs = require('fs'), path = require('path'), zlib = require('zlib');
 
 /* ===== 制限値（READMEの表と合わせること） ===== */
 const PORT = Number(process.env.PORT || 10000);
@@ -104,6 +104,30 @@ try { playerJs = fs.readFileSync(path.join(__dirname, 'player.js'), 'utf8'); } c
 let bookmarkletTxt = '';
 try { bookmarkletTxt = fs.readFileSync(path.join(__dirname, 'bookmarklet.txt'), 'utf8'); } catch { /* 起動は続行 */ }
 
+/* 静的ファイルは起動時にgzip圧縮しておき、ETag＋5分キャッシュで配る。
+   帯域対策（player.js約60KB→約15KB、再訪時は304でほぼ0）。 */
+function makeStatic(body) {
+  const buf = Buffer.from(body, 'utf8');
+  return { buf, gz: zlib.gzipSync(buf, { level: 9 }),
+           etag: '"' + crypto.createHash('sha1').update(buf).digest('hex').slice(0, 16) + '"' };
+}
+const staticPlayerJs = makeStatic(playerJs);
+const staticBookmarklet = makeStatic(bookmarkletTxt);
+const staticPlayerHtml = makeStatic(playerHtml);
+function serveStatic(req, res, st, contentType, cors) {
+  const headers = { 'Content-Type': contentType, 'ETag': st.etag,
+                    'Cache-Control': 'public, max-age=300, must-revalidate', 'Vary': 'Accept-Encoding' };
+  if (cors) headers['Access-Control-Allow-Origin'] = '*';
+  if (req.headers['if-none-match'] === st.etag) { res.writeHead(304, headers); res.end(); return; }
+  if (/\bgzip\b/.test(req.headers['accept-encoding'] || '')) {
+    headers['Content-Encoding'] = 'gzip'; headers['Content-Length'] = st.gz.length;
+    res.writeHead(200, headers); res.end(st.gz);
+  } else {
+    headers['Content-Length'] = st.buf.length;
+    res.writeHead(200, headers); res.end(st.buf);
+  }
+}
+
 const srv = http.createServer((req, res) => {
   const url = (req.url || '/').split('?')[0];
   if (url === '/health') {
@@ -123,24 +147,12 @@ const srv = http.createServer((req, res) => {
       disconnects: stats.disconnects,
     }));
   } else if (url === '/player.js') {
-    // ブックマークレット本体。他サイトのページから <script> で読み込めるよう
-    // CORS許可を付け、更新がすぐ反映されるようキャッシュさせない。
-    res.writeHead(200, {
-      'Content-Type': 'application/javascript; charset=utf-8',
-      'Access-Control-Allow-Origin': '*',
-      'Cache-Control': 'no-store',
-    });
-    res.end(playerJs);
+    // ブックマークレット本体。他サイトのページから <script> で読み込めるようCORS許可。
+    serveStatic(req, res, staticPlayerJs, 'application/javascript; charset=utf-8', true);
   } else if (url === '/bookmarklet.txt') {
-    res.writeHead(200, {
-      'Content-Type': 'text/plain; charset=utf-8',
-      'Access-Control-Allow-Origin': '*',
-      'Cache-Control': 'no-store',
-    });
-    res.end(bookmarkletTxt);
+    serveStatic(req, res, staticBookmarklet, 'text/plain; charset=utf-8', true);
   } else if (url === '/' || url === '/player.html') {
-    res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' });
-    res.end(playerHtml);
+    serveStatic(req, res, staticPlayerHtml, 'text/html; charset=utf-8', false);
   } else {
     res.writeHead(404, { 'Content-Type': 'text/plain' });
     res.end('not found\n');
