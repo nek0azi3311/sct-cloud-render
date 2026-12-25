@@ -35,7 +35,7 @@
   var DEFAULT_SETTINGS = {
     pid: '', username: '', cloud: 'turbowarp', customUrl: '',
     fps: 30, interpolation: false, turbo: false, hqpen: false, large: false, volume: 100, theme: 'light', accent: '#ff4c4c', showFps: true,
-    compiler: false, warpTimer: false, migCompilerOff: false, infiniteClones: false, miscLimits: false, fencing: false, migLimitsOff: false
+    compiler: false, warpTimer: false, migCompilerOff: false, infiniteClones: false, miscLimits: false, fencing: false, migLimitsOff: false, lite: true
   };
   function loadSettings() {
     var s = {};
@@ -174,7 +174,12 @@
     '.sct-info-text{white-space:pre-wrap;word-break:break-word;margin:4px 0 12px}',
     '#sct-info-foot{padding:12px 20px;border-top:1px solid var(--sct-border);display:flex;gap:10px;flex-wrap:wrap}',
     '.sct-info-btn{white-space:nowrap;background:#4c97ff;color:#fff;border:0;font-weight:700;font-size:13px;padding:9px 16px;border-radius:8px;cursor:pointer;text-decoration:none}',
-    '#sct-set-accent{width:40px;height:28px;border:1px solid var(--sct-border);border-radius:6px;background:none;cursor:pointer;padding:2px}'
+    '#sct-set-accent{width:40px;height:28px;border:1px solid var(--sct-border);border-radius:6px;background:none;cursor:pointer;padding:2px}',
+    /* 軽量モード: 影・ぼかし・アニメーションを切ってGPU/コンポジット負荷を下げる */
+    '#sct-root.sct-lite #sct-menubar,#sct-root.sct-lite #sct-stage,#sct-root.sct-lite #sct-modal,' +
+    '#sct-root.sct-lite #sct-info,#sct-root.sct-lite #sct-startbtn{box-shadow:none}',
+    '#sct-root.sct-lite #sct-overlay-bg{filter:none;opacity:.25}',
+    '#sct-root.sct-lite *{transition:none!important;animation:none!important}'
   ].join('\n');
 
   function flagSvg() {
@@ -258,6 +263,8 @@
         '<div class="sct-row"><label>フェンシング<span class="desc">スプライトを画面内に留める</span></label>' +
           '<span class="sct-switch"><input type="checkbox" id="sct-set-fencing"><span class="track"></span></span></div>' +
         '<div class="sct-section">見た目</div>' +
+        '<div class="sct-row"><label>軽量モード<span class="desc">影・ぼかし・元ページの描画・内部解像度を抑える</span></label>' +
+          '<span class="sct-switch"><input type="checkbox" id="sct-set-lite"><span class="track"></span></span></div>' +
         '<div class="sct-row"><label>ダークモード<span class="desc">背景と設定画面を暗くする</span></label>' +
           '<span class="sct-switch"><input type="checkbox" id="sct-set-dark"><span class="track"></span></span></div>' +
         '<div class="sct-row"><label>テーマ色<span class="desc">メニューバーと見出しの色。右端は自由な色</span></label>' +
@@ -305,28 +312,38 @@
 
   document.documentElement.appendChild(root);
   document.body.style.overflow = 'hidden';
+  /* 軽量モード用: 元ページ（body直下）の描画・アニメーションを止める。
+     rootはdocumentElement直下なので対象外。トグルOFFで即復帰する。 */
+  var hostHideStyle = document.createElement('style');
+  hostHideStyle.textContent = 'body>*{display:none!important}';
+  document.head.appendChild(hostHideStyle);
 
   function $(id) { return document.getElementById(id); }
   var statusEl = $('sct-status'), cloudDot = $('sct-clouddot'), cloudText = $('sct-cloudtext');
   var overlay = $('sct-overlay'), overlayTitle = $('sct-overlay-title'), overlaySub = $('sct-overlay-sub');
   var flagBtn = $('sct-flag'), stopBtn = $('sct-stop'), startBtn = $('sct-startbtn'), pauseBtn = $('sct-pause');
+  var stageEl = $('sct-stage'), fpsEl = $('sct-fps'), themeBtn = $('sct-themebtn');
+  var fpsRaf = 0, fpsFrames = 0, fpsLast = 0;
 
   $('sct-title').textContent = 'プロジェクト ' + settings.pid;
   overlaySub.textContent = 'プロジェクトID ' + settings.pid + ' / ユーザー名 ' + settings.username + '。設定は上の「設定」から変更できます。';
   $('sct-modal-note').textContent = '実行中でも反映される設定もあります。プロジェクトID・ユーザー名・接続先の変更は再開始が必要です。設定はこのサイト（' + location.hostname + '）にだけ保存され、別のサイトでは引き継がれません。';
-  function setStatus(t) { statusEl.textContent = t; }
+  /* DOM書き込みは値が変わった時だけ（レイアウト/再描画の無駄を避ける） */
+  function setStatus(t) { if (statusEl.textContent !== t) statusEl.textContent = t; }
+  var lastCloudState = null, lastCloudText = null;
   function setCloud(state, text) {
-    cloudDot.className = state || '';
-    cloudDot.id = 'sct-clouddot';
-    cloudText.textContent = text;
+    if (state !== lastCloudState) { lastCloudState = state; cloudDot.className = state || ''; cloudDot.id = 'sct-clouddot'; }
+    if (text !== lastCloudText) { lastCloudText = text; cloudText.textContent = text; }
   }
   function showOverlay(title, sub, showStart) {
+    if (!overlay.parentNode) stageEl.appendChild(overlay);
     overlay.style.display = 'flex';
     overlayTitle.textContent = title;
     overlaySub.innerHTML = sub;
     startBtn.style.display = showStart ? '' : 'none';
   }
-  function hideOverlay() { overlay.style.display = 'none'; }
+  /* 開始後はオーバーレイ（ぼかし背景含む）をDOMから外し、描画対象に残さない */
+  function hideOverlay() { if (overlay.parentNode) overlay.remove(); }
 
   /* ---------- 設定モーダル ---------- */
   var modalBg = $('sct-modal-bg');
@@ -339,6 +356,7 @@
     $('sct-set-username').value = settings.username;
     $('sct-set-cloud').value = settings.cloud;
     $('sct-set-custom').value = settings.customUrl;
+    $('sct-set-lite').checked = !!settings.lite;
     $('sct-set-dark').checked = settings.theme === 'dark';
     $('sct-set-accent').value = settings.accent;
     $('sct-set-showfps').checked = !!settings.showFps;
@@ -390,8 +408,8 @@
     var v = Math.min(100, Math.max(0, Number(settings.volume)));
     if (!isFinite(v)) v = 100;
     settings.volume = v;
-    $('sct-volume').value = v;
-    $('sct-volval').textContent = v + '%';
+    if (Number($('sct-volume').value) !== v) $('sct-volume').value = v;
+    if ($('sct-volval').textContent !== v + '%') $('sct-volval').textContent = v + '%';
     try {
       var ae = sc && sc.vm && sc.vm.runtime && sc.vm.runtime.audioEngine;
       if (ae && ae.inputNode && ae.inputNode.gain) {
@@ -410,8 +428,23 @@
   function applyTheme() {
     root.classList.toggle('sct-dark', settings.theme === 'dark');
     root.style.setProperty('--sct-accent', settings.accent);
-    $('sct-themebtn').textContent = settings.theme === 'dark' ? '☀️' : '🌙';
-    $('sct-fps').style.display = settings.showFps ? '' : 'none';
+    var icon = settings.theme === 'dark' ? '☀️' : '🌙';
+    if (themeBtn.textContent !== icon) themeBtn.textContent = icon;
+    fpsEl.style.display = settings.showFps ? '' : 'none';
+    applyFpsMeter();
+  }
+  /* 軽量モード（既定オン）: 影/ぼかし/アニメーション無効、元ページ描画停止、
+     FPS更新間引き、内部解像度上限（renderer.resize側で適用）。 */
+  function applyLite() {
+    root.classList.toggle('sct-lite', !!settings.lite);
+    hostHideStyle.disabled = !settings.lite;
+    if (settings.lite) {
+      /* 元ページの動画/音声も止める（再開はしない。戻るときは再読み込み前提） */
+      Array.prototype.forEach.call(document.querySelectorAll('video,audio'), function (m) {
+        try { if (!root.contains(m) && !m.paused) m.pause(); } catch (e) { /* 無視 */ }
+      });
+    }
+    if (sc && typeof sc.relayout === 'function') { try { sc.relayout(); } catch (e) { /* 無視 */ } }
   }
   ACCENTS.forEach(function (c) {
     var b = document.createElement('button');
@@ -426,6 +459,10 @@
     settings.theme = settings.theme === 'dark' ? 'light' : 'dark';
     saveSettings(settings); applyTheme();
   };
+  $('sct-set-lite').addEventListener('change', function () {
+    settings.lite = this.checked;
+    saveSettings(settings); applyLite();
+  });
   $('sct-set-dark').addEventListener('change', function () {
     settings.theme = this.checked ? 'dark' : 'light';
     saveSettings(settings); applyTheme();
@@ -437,6 +474,7 @@
     settings.showFps = this.checked; saveSettings(settings); applyTheme();
   });
   applyTheme();
+  applyLite();
 
   /* ミュート切替（直前の音量を覚える） */
   var prevVolume = null;
@@ -447,19 +485,29 @@
     $('sct-mute').textContent = Number(settings.volume) > 0 ? '🔊' : '🔇';
   };
 
-  /* FPS表示（rAF実測、0.5秒平均） */
-  (function () {
-    var frames = 0, last = performance.now();
-    function tick(now) {
-      frames++;
-      if (now - last >= 500) {
-        if (settings.showFps) $('sct-fps').textContent = Math.round(frames * 1000 / (now - last)) + ' FPS';
-        frames = 0; last = now;
-      }
-      requestAnimationFrame(tick);
+  /* FPS表示（rAF実測）。表示OFF時はrAF自体を止める。
+     更新間隔は通常500ms、軽量モードでは1000ms。値が変わった時だけ書く。 */
+  /* fpsRaf等はapplyThemeの初回呼び出しで先に使われるため、ここで初期化し直さない */
+  fpsRaf = fpsRaf || 0; fpsFrames = fpsFrames || 0; fpsLast = fpsLast || 0;
+  function fpsTick(now) {
+    fpsFrames++;
+    var interval = settings.lite ? 1000 : 500;
+    if (now - fpsLast >= interval) {
+      var text = Math.round(fpsFrames * 1000 / (now - fpsLast)) + ' FPS';
+      if (fpsEl.textContent !== text) fpsEl.textContent = text;
+      fpsFrames = 0; fpsLast = now;
     }
-    requestAnimationFrame(tick);
-  })();
+    fpsRaf = requestAnimationFrame(fpsTick);
+  }
+  function applyFpsMeter() {
+    if (settings.showFps && !fpsRaf) {
+      fpsFrames = 0; fpsLast = performance.now();
+      fpsRaf = requestAnimationFrame(fpsTick);
+    } else if (!settings.showFps && fpsRaf) {
+      cancelAnimationFrame(fpsRaf);
+      fpsRaf = 0;
+    }
+  }
 
   /* スクリーンショット: ステージcanvasをPNG保存 */
   $('sct-shot').onclick = function () {
@@ -723,7 +771,27 @@
       sc.width = 480; sc.height = 360; sc.resizeMode = 'preserve-ratio';
       sc.editableLists = false; sc.shouldConnectPeripherals = false;
       sc.setup();
-      sc.appendTo($('sct-stage'));
+      /* 軽量モードの内部解像度上限: renderer.resizeは表示サイズ×DPRで
+         canvasを作るため、大画面×高DPRでは巨大canvasになる。軽量時は
+         canvas幅1280pxを上限に縮小して渡す（見た目はCSSで引き伸ばし）。
+         変数モニター用overlayの寸法は元の表示サイズに戻してずれを防ぐ。 */
+      if (sc.renderer && typeof sc.renderer.resize === 'function') {
+        var origResize = sc.renderer.resize.bind(sc.renderer);
+        sc.renderer.resize = function (w, h) {
+          if (settings.lite) {
+            var dpr = window.devicePixelRatio || 1;
+            var scale = Math.min(1, 1280 / Math.max(1, w * dpr));
+            origResize(w * scale, h * scale);
+            try {
+              var oc = sc.renderer.overlayContainer;
+              if (oc && scale < 1) { oc.style.width = w + 'px'; oc.style.height = h + 'px'; }
+            } catch (e) { /* 無視 */ }
+            return;
+          }
+          origResize(w, h);
+        };
+      }
+      sc.appendTo(stageEl);
       var AT = sc.storage.AssetType;
       sc.storage.addWebStore([AT.ImageVector, AT.ImageBitmap, AT.Sound],
         function (a) { return 'https://assets.scratch.mit.edu/internalapi/asset/' + a.assetId + '.' + a.dataFormat + '/get/'; });
@@ -733,10 +801,8 @@
       var origOpen = cloud.onopen.bind(cloud);
       var origClose = cloud.onclose.bind(cloud);
       var origError = cloud.onerror.bind(cloud);
-      var origMessage = cloud.onmessage.bind(cloud);
       setCloud('wait', 'クラウド接続中…');
       cloud.onopen = function () { setCloud('ok', 'クラウド接続OK'); origOpen(); };
-      cloud.onmessage = function (e) { origMessage(e); };
       cloud.onerror = function (e) { setCloud('err', 'クラウド接続エラー'); origError(e); };
       cloud.onclose = function (e) {
         setCloud('err', 'クラウド切断 code=' + (e ? e.code : '?'));
@@ -790,7 +856,9 @@
     settings.infiniteClones = $('sct-set-infclones').checked;
     settings.miscLimits = $('sct-set-misclimits').checked;
     settings.fencing = $('sct-set-fencing').checked;
+    settings.lite = $('sct-set-lite').checked;
     saveSettings(settings);
+    applyLite();
     $('sct-title').textContent = 'プロジェクト ' + settings.pid;
     projectMeta = null;
     fetchMeta(settings.pid).then(applyMeta).catch(function () {});
@@ -803,7 +871,7 @@
     for (var k in DEFAULT_SETTINGS) settings[k] = DEFAULT_SETTINGS[k];
     settings.pid = pid; settings.username = username;
     saveSettings(settings);
-    applyTheme(); applyLarge(); applyVolume(); applyRuntimeSettings();
+    applyTheme(); applyLarge(); applyVolume(); applyRuntimeSettings(); applyLite();
     syncModalFromSettings();
     setStatus('設定をデフォルトに戻しました（プロジェクトIDとユーザー名は保持）');
   };
