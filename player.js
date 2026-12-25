@@ -35,7 +35,7 @@
   function loadSettings() {
     var s = {
       pid: '', username: '', cloud: 'turbowarp', customUrl: '',
-      fps: 30, interpolation: false, turbo: false, hqpen: false, large: false, volume: 100
+      fps: 30, interpolation: false, turbo: false, hqpen: false, large: false, volume: 100, theme: 'light', accent: '#ff4c4c', showFps: true
     };
     try {
       var raw = localStorage.getItem(STORE_KEY);
@@ -69,11 +69,12 @@
 
   /* ---------- UI構築（TurboWarp風レイアウトを自前CSSで再現） ---------- */
   var css = [
-    '#sct-root{position:fixed;inset:0;z-index:2147483647;background:#e9f1fc;color:#575e75;',
+    '#sct-root{--sct-accent:#ff4c4c;--sct-bg:#e9f1fc;--sct-panel:#fff;--sct-text:#575e75;--sct-muted:#8a93ad;--sct-border:#d9e2f2;--sct-overlay:rgba(255,255,255,.92);position:fixed;inset:0;z-index:2147483647;background:var(--sct-bg);color:var(--sct-text);',
+    '#sct-root.sct-dark{--sct-bg:#171a21;--sct-panel:#232733;--sct-text:#d7dce8;--sct-muted:#8b93a7;--sct-border:#363d4f;--sct-overlay:rgba(23,26,33,.92)}',
     'font-family:"Helvetica Neue",Helvetica,Arial,sans-serif;display:flex;flex-direction:column;overflow:hidden}',
     '#sct-root *{box-sizing:border-box}',
     /* 赤いメニューバー */
-    '#sct-menubar{background:#ff4c4c;color:#fff;display:flex;align-items:center;gap:4px;',
+    '#sct-menubar{background:var(--sct-accent);color:#fff;display:flex;align-items:center;gap:4px;',
     'padding:0 12px;height:48px;flex:0 0 auto;box-shadow:0 1px 4px rgba(0,0,0,.2)}',
     '#sct-logo{font-weight:800;font-size:20px;letter-spacing:.5px;margin-right:14px;white-space:nowrap}',
     '#sct-logo small{font-weight:400;font-size:11px;opacity:.85;margin-left:6px}',
@@ -99,42 +100,42 @@
     '.sct-ctrl:hover{background:rgba(87,94,117,.12)}',
     '.sct-ctrl:disabled{opacity:.35;cursor:default}',
     '#sct-turbo-ind{color:#ff8c1a;font-weight:700;font-size:13px;display:none}',
-    '#sct-volwrap{display:flex;align-items:center;gap:6px;color:#575e75;font-size:12px}',
-    '#sct-volume{width:110px;accent-color:#ff4c4c;cursor:pointer}',
+    '#sct-volwrap{display:flex;align-items:center;gap:6px;color:var(--sct-text);font-size:12px}',
+    '#sct-volume{width:110px;accent-color:var(--sct-accent);cursor:pointer}',
     '#sct-volval{min-width:38px;font-variant-numeric:tabular-nums}',
-    '#sct-cloudbadge{margin-left:auto;font-size:12px;color:#575e75;display:flex;align-items:center;gap:6px}',
+    '#sct-cloudbadge{margin-left:auto;font-size:12px;color:var(--sct-text);display:flex;align-items:center;gap:6px}',
     '#sct-clouddot{width:10px;height:10px;border-radius:50%;background:#b8c0d4;display:inline-block}',
     '#sct-clouddot.ok{background:#4cbf56}#sct-clouddot.err{background:#ff4c4c}#sct-clouddot.wait{background:#ffbf00}',
     /* ステージ */
-    '#sct-stage{position:relative;width:100%;aspect-ratio:4/3;background:#fff;border:1px solid #d9e2f2;',
+    '#sct-stage{position:relative;width:100%;aspect-ratio:4/3;background:var(--sct-panel);border:1px solid var(--sct-border);',
     'border-radius:10px;overflow:hidden;box-shadow:0 2px 10px rgba(87,94,117,.15)}',
     '#sct-stage canvas{display:block;margin:0 auto}',
     '#sct-overlay{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;',
-    'gap:14px;background:rgba(255,255,255,.92);text-align:center;padding:20px;z-index:5}',
-    '#sct-overlay .big{font-size:18px;font-weight:700;color:#575e75}',
-    '#sct-overlay .sub{font-size:13px;color:#8a93ad;max-width:520px;line-height:1.6}',
+    'gap:14px;background:var(--sct-overlay);text-align:center;padding:20px;z-index:5}',
+    '#sct-overlay .big{font-size:18px;font-weight:700;color:var(--sct-text)}',
+    '#sct-overlay .sub{font-size:13px;color:var(--sct-muted);max-width:520px;line-height:1.6}',
     '#sct-startbtn{background:#4cbf56;color:#fff;border:0;font-size:16px;font-weight:700;',
     'padding:12px 34px;border-radius:10px;cursor:pointer;box-shadow:0 2px 6px rgba(76,191,86,.4)}',
     '#sct-startbtn:hover{background:#43a94c}',
     /* ステージ下の情報行 */
     '#sct-inforow{display:flex;flex-wrap:wrap;gap:8px 18px;align-items:center;padding:10px 2px 0;font-size:13px}',
     '#sct-status{color:#4c97ff;font-weight:600}',
-    '#sct-note{color:#8a93ad;font-size:12px}',
+    '#sct-note{color:var(--sct-muted);font-size:12px}',
     /* 設定モーダル（Advanced Settings風） */
     '#sct-modal-bg{position:fixed;inset:0;background:rgba(0,0,0,.45);z-index:2147483647;display:none;',
     'align-items:flex-start;justify-content:center;overflow:auto;padding:36px 12px}',
-    '#sct-modal{background:#fff;border-radius:12px;width:min(560px,94vw);box-shadow:0 8px 32px rgba(0,0,0,.3);overflow:hidden}',
-    '#sct-modal-head{background:#ff4c4c;color:#fff;padding:14px 20px;display:flex;align-items:center}',
+    '#sct-modal{background:var(--sct-panel);color:var(--sct-text);border-radius:12px;width:min(560px,94vw);box-shadow:0 8px 32px rgba(0,0,0,.3);overflow:hidden}',
+    '#sct-modal-head{background:var(--sct-accent);color:#fff;padding:14px 20px;display:flex;align-items:center}',
     '#sct-modal-head .t{font-size:17px;font-weight:700}',
     '#sct-modal-close{margin-left:auto;background:none;border:0;color:#fff;font-size:20px;cursor:pointer;line-height:1}',
     '#sct-modal-body{padding:16px 20px 20px;max-height:72vh;overflow:auto}',
-    '.sct-section{font-size:13px;font-weight:800;color:#ff4c4c;text-transform:uppercase;letter-spacing:.6px;margin:16px 0 8px}',
+    '.sct-section{font-size:13px;font-weight:800;color:var(--sct-accent);text-transform:uppercase;letter-spacing:.6px;margin:16px 0 8px}',
     '.sct-section:first-child{margin-top:0}',
-    '.sct-row{display:flex;align-items:center;gap:10px;padding:7px 0;border-bottom:1px solid #eef2fa;font-size:14px}',
+    '.sct-row{display:flex;align-items:center;gap:10px;padding:7px 0;border-bottom:1px solid var(--sct-border);font-size:14px}',
     '.sct-row label{flex:1 1 auto}',
-    '.sct-row .desc{display:block;font-size:12px;color:#8a93ad;margin-top:2px}',
+    '.sct-row .desc{display:block;font-size:12px;color:var(--sct-muted);margin-top:2px}',
     '.sct-row input[type=text],.sct-row input[type=number],.sct-row select{padding:6px 8px;border:1px solid #c3cfe6;',
-    'border-radius:6px;font-size:14px;color:#575e75;background:#fff}',
+    'border-radius:6px;font-size:14px;color:var(--sct-text);background:var(--sct-panel)}',
     '.sct-switch{position:relative;width:44px;height:24px;flex:0 0 auto}',
     '.sct-switch input{opacity:0;width:100%;height:100%;position:absolute;margin:0;cursor:pointer;z-index:2}',
     '.sct-switch .track{position:absolute;inset:0;background:#c3cfe6;border-radius:12px;transition:background .15s}',
@@ -142,10 +143,16 @@
     'background:#fff;transition:left .15s;box-shadow:0 1px 3px rgba(0,0,0,.25)}',
     '.sct-switch input:checked + .track{background:#4cbf56}',
     '.sct-switch input:checked + .track:after{left:23px}',
-    '#sct-modal-foot{padding:12px 20px;border-top:1px solid #eef2fa;display:flex;gap:10px;align-items:center}',
+    '#sct-modal-foot{padding:12px 20px;border-top:1px solid var(--sct-border);display:flex;gap:10px;align-items:center}',
     '#sct-apply{background:#4c97ff;color:#fff;border:0;font-weight:700;font-size:14px;padding:9px 22px;border-radius:8px;cursor:pointer}',
     '#sct-apply:hover{background:#3d84e0}',
-    '#sct-modal-note{font-size:12px;color:#8a93ad;line-height:1.5}'
+    '#sct-modal-note{font-size:12px;color:var(--sct-muted);line-height:1.5}',
+    '#sct-fps{font-size:12px;color:var(--sct-muted);font-variant-numeric:tabular-nums;min-width:52px}',
+    '#sct-mute{background:none;border:0;cursor:pointer;font-size:15px;padding:2px;line-height:1}',
+    '.sct-swatches{display:flex;gap:8px;align-items:center}',
+    '.sct-swatch{width:26px;height:26px;border-radius:50%;border:2px solid transparent;cursor:pointer;padding:0}',
+    '.sct-swatch.sel{border-color:var(--sct-text)}',
+    '#sct-set-accent{width:40px;height:28px;border:1px solid var(--sct-border);border-radius:6px;background:none;cursor:pointer;padding:2px}'
   ].join('\n');
 
   function flagSvg() {
@@ -155,7 +162,7 @@
     return '<svg width="24" height="24" viewBox="0 0 24 24" aria-label="停止"><path d="M8 3h8l5 5v8l-5 5H8l-5-5V8z" fill="#ec5959"/></svg>';
   }
   function fullscreenSvg() {
-    return '<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#575e75" stroke-width="2.4" stroke-linecap="round"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg>';
+    return '<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg>';
   }
 
   var root = document.createElement('div');
@@ -168,16 +175,19 @@
       '<button class="sct-menu" data-menu="edit">Edit</button>' +
       '<button class="sct-menu" data-menu="settings">Settings</button>' +
       '<div id="sct-title">プロジェクト ' + settings.pid + '</div>' +
+      '<button class="sct-menu" id="sct-themebtn" title="ダーク／ライト切替">🌙</button>' +
       '<button id="sct-seeinside">See inside</button>' +
     '</div>' +
     '<div id="sct-main"><div id="sct-stagewrap">' +
       '<div id="sct-controls">' +
         '<button class="sct-ctrl" id="sct-flag" title="旗をクリック" disabled>' + flagSvg() + '</button>' +
         '<button class="sct-ctrl" id="sct-stop" title="停止" disabled>' + stopSvg() + '</button>' +
-        '<span id="sct-volwrap" title="音量"><span aria-hidden="true">🔊</span>' +
+        '<span id="sct-volwrap" title="音量"><button id="sct-mute" title="ミュート切替">🔊</button>' +
         '<input type="range" id="sct-volume" min="0" max="100" step="1" aria-label="音量">' +
         '<span id="sct-volval"></span></span>' +
         '<span id="sct-turbo-ind">⚡ Turbo Mode</span>' +
+        '<span id="sct-fps" title="表示フレームレート"></span>' +
+        '<button class="sct-ctrl" id="sct-shot" title="スクリーンショット保存" style="font-size:16px;line-height:1">📷</button>' +
         '<span id="sct-cloudbadge"><span id="sct-clouddot"></span><span id="sct-cloudtext">クラウド未接続</span></span>' +
         '<button class="sct-ctrl" id="sct-fullscreen" title="大画面（ブラウザ内）／小画面">' + fullscreenSvg() + '</button>' +
       '</div>' +
@@ -207,6 +217,14 @@
           '<span class="sct-switch"><input type="checkbox" id="sct-set-turbo"><span class="track"></span></span></div>' +
         '<div class="sct-row"><label>High Quality Pen<span class="desc">ペンを画面解像度で描く</span></label>' +
           '<span class="sct-switch"><input type="checkbox" id="sct-set-hqpen"><span class="track"></span></span></div>' +
+        '<div class="sct-section">Appearance</div>' +
+        '<div class="sct-row"><label>ダークモード<span class="desc">背景と設定画面を暗くする</span></label>' +
+          '<span class="sct-switch"><input type="checkbox" id="sct-set-dark"><span class="track"></span></span></div>' +
+        '<div class="sct-row"><label>テーマ色<span class="desc">メニューバーと見出しの色。右端は自由な色</span></label>' +
+          '<span class="sct-swatches" id="sct-swatches"></span>' +
+          '<input type="color" id="sct-set-accent" title="自由な色"></div>' +
+        '<div class="sct-row"><label>FPS表示<span class="desc">ステージ上のコントロール行に表示</span></label>' +
+          '<span class="sct-switch"><input type="checkbox" id="sct-set-showfps"><span class="track"></span></span></div>' +
         '<div class="sct-section">Project</div>' +
         '<div class="sct-row"><label>プロジェクトID<span class="desc">Scratchのプロジェクト番号</span></label>' +
           '<input type="text" id="sct-set-pid" inputmode="numeric" style="width:140px"></div>' +
@@ -259,6 +277,12 @@
     $('sct-set-username').value = settings.username;
     $('sct-set-cloud').value = settings.cloud;
     $('sct-set-custom').value = settings.customUrl;
+    $('sct-set-dark').checked = settings.theme === 'dark';
+    $('sct-set-accent').value = settings.accent;
+    $('sct-set-showfps').checked = !!settings.showFps;
+    Array.prototype.forEach.call(document.querySelectorAll('.sct-swatch'), function (b) {
+      b.classList.toggle('sel', b.getAttribute('data-color') === settings.accent);
+    });
     $('sct-custom-row').style.display = settings.cloud === 'custom' ? '' : 'none';
   }
   function openModal() { syncModalFromSettings(); modalBg.style.display = 'flex'; }
@@ -307,6 +331,74 @@
     applyVolume();
   });
   applyVolume();
+  /* テーマ: ダーク/ライト＋テーマ色（プリセット＋自由色）。即時反映・保存。 */
+  var ACCENTS = ['#ff4c4c', '#4c97ff', '#4cbf56', '#9966ff', '#ff8c1a', '#575e75'];
+  function applyTheme() {
+    root.classList.toggle('sct-dark', settings.theme === 'dark');
+    root.style.setProperty('--sct-accent', settings.accent);
+    $('sct-themebtn').textContent = settings.theme === 'dark' ? '☀️' : '🌙';
+    $('sct-fps').style.display = settings.showFps ? '' : 'none';
+  }
+  ACCENTS.forEach(function (c) {
+    var b = document.createElement('button');
+    b.className = 'sct-swatch'; b.style.background = c;
+    b.setAttribute('data-color', c); b.title = c;
+    b.onclick = function () {
+      settings.accent = c; saveSettings(settings); applyTheme(); syncModalFromSettings();
+    };
+    $('sct-swatches').appendChild(b);
+  });
+  $('sct-themebtn').onclick = function () {
+    settings.theme = settings.theme === 'dark' ? 'light' : 'dark';
+    saveSettings(settings); applyTheme();
+  };
+  $('sct-set-dark').addEventListener('change', function () {
+    settings.theme = this.checked ? 'dark' : 'light';
+    saveSettings(settings); applyTheme();
+  });
+  $('sct-set-accent').addEventListener('input', function () {
+    settings.accent = this.value; saveSettings(settings); applyTheme();
+  });
+  $('sct-set-showfps').addEventListener('change', function () {
+    settings.showFps = this.checked; saveSettings(settings); applyTheme();
+  });
+  applyTheme();
+
+  /* ミュート切替（直前の音量を覚える） */
+  var prevVolume = null;
+  $('sct-mute').onclick = function () {
+    if (Number(settings.volume) > 0) { prevVolume = Number(settings.volume); settings.volume = 0; }
+    else { settings.volume = prevVolume || 100; }
+    saveSettings(settings); applyVolume();
+    $('sct-mute').textContent = Number(settings.volume) > 0 ? '🔊' : '🔇';
+  };
+
+  /* FPS表示（rAF実測、0.5秒平均） */
+  (function () {
+    var frames = 0, last = performance.now();
+    function tick(now) {
+      frames++;
+      if (now - last >= 500) {
+        if (settings.showFps) $('sct-fps').textContent = Math.round(frames * 1000 / (now - last)) + ' FPS';
+        frames = 0; last = now;
+      }
+      requestAnimationFrame(tick);
+    }
+    requestAnimationFrame(tick);
+  })();
+
+  /* スクリーンショット: ステージcanvasをPNG保存 */
+  $('sct-shot').onclick = function () {
+    var canvas = $('sct-stage').querySelector('canvas');
+    if (!canvas) { setStatus('まだステージがありません（開始してから押してください）'); return; }
+    try {
+      var a = document.createElement('a');
+      a.href = canvas.toDataURL('image/png');
+      a.download = 'sct-' + settings.pid + '-' + Date.now() + '.png';
+      a.click();
+      setStatus('スクリーンショットを保存しました');
+    } catch (e) { setStatus('スクリーンショット保存に失敗: ' + e.message); }
+  };
   document.addEventListener('keydown', function (e) {
     if (e.key === 'Escape' && settings.large) {
       settings.large = false;
