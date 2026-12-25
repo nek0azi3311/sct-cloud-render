@@ -28,6 +28,8 @@
  *
  * 使い方: node server.js   （PORT環境変数、既定10000、0.0.0.0 bind）
  *   GET /        -> player.html（軽量プレイヤー）
+ *   GET /player.js -> ブックマークレット本体（CORS許可、他サイトから読込可）
+ *   GET /bookmarklet.txt -> ブックマークレットのローダー文字列
  *   GET /health  -> ok（Renderのヘルスチェック用）
  *   GET /stats   -> 集計のみのJSON
  */
@@ -97,6 +99,10 @@ function validValue(v) {
 /* ===== HTTP ===== */
 let playerHtml = '<!doctype html><title>sct-cloud</title><p>player.html missing</p>';
 try { playerHtml = fs.readFileSync(path.join(__dirname, 'player.html'), 'utf8'); } catch { /* 起動は続行 */ }
+let playerJs = '/* player.js missing */';
+try { playerJs = fs.readFileSync(path.join(__dirname, 'player.js'), 'utf8'); } catch { /* 起動は続行 */ }
+let bookmarkletTxt = '';
+try { bookmarkletTxt = fs.readFileSync(path.join(__dirname, 'bookmarklet.txt'), 'utf8'); } catch { /* 起動は続行 */ }
 
 const srv = http.createServer((req, res) => {
   const url = (req.url || '/').split('?')[0];
@@ -116,6 +122,22 @@ const srv = http.createServer((req, res) => {
       dropped: stats.dropped,
       disconnects: stats.disconnects,
     }));
+  } else if (url === '/player.js') {
+    // ブックマークレット本体。他サイトのページから <script> で読み込めるよう
+    // CORS許可を付け、更新がすぐ反映されるようキャッシュさせない。
+    res.writeHead(200, {
+      'Content-Type': 'application/javascript; charset=utf-8',
+      'Access-Control-Allow-Origin': '*',
+      'Cache-Control': 'no-store',
+    });
+    res.end(playerJs);
+  } else if (url === '/bookmarklet.txt') {
+    res.writeHead(200, {
+      'Content-Type': 'text/plain; charset=utf-8',
+      'Access-Control-Allow-Origin': '*',
+      'Cache-Control': 'no-store',
+    });
+    res.end(bookmarkletTxt);
   } else if (url === '/' || url === '/player.html') {
     res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' });
     res.end(playerHtml);

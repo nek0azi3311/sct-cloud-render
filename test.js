@@ -80,6 +80,17 @@ async function main() {
     const health = await (await fetch('http://127.0.0.1:' + port + '/health')).text();
     check('GET /health', health.trim() === 'ok', JSON.stringify(health));
 
+    // 1b. /player.js がCORS許可付きで配信される（ブックマークレット本体）
+    const playerJsRes = await fetch('http://127.0.0.1:' + port + '/player.js');
+    const playerJsText = await playerJsRes.text();
+    check('GET /player.js が200で本体を返す',
+      playerJsRes.status === 200 && playerJsText.includes('__sctPlayerLoaded'));
+    check('/player.js にCORS許可ヘッダーがある',
+      playerJsRes.headers.get('access-control-allow-origin') === '*');
+    const bookmarkletText = await (await fetch('http://127.0.0.1:' + port + '/bookmarklet.txt')).text();
+    check('GET /bookmarklet.txt がjavascript:ローダーを返す',
+      bookmarkletText.startsWith('javascript:') && bookmarkletText.includes('player.js'));
+
     const room = 'test-room-1';
     const a = await connect(port, room, 'alice-test');
     const b = await connect(port, room, 'bob-test');

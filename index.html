@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>SCT light player</title>
+</head>
+<body>
+<p>読み込み中…</p>
+<script>
+/* 直接開いた場合もブックマークレットと同じ本体 (player.js) を使う。
+   同じ場所の player.js が読めなければミラーへフォールバックする。 */
+(function () {
+  var urls = [
+    'player.js',
+    'https://sct-cloud-render.onrender.com/player.js',
+    'https://cdn.jsdelivr.net/gh/nek0azi3311/sct-cloud-render@main/player.js'
+  ];
+  var i = 0;
+  function next() {
+    if (i >= urls.length) {
+      document.body.innerHTML = '<p>プレイヤーを読み込めませんでした。通信環境を確認してください。</p>';
+      return;
+    }
+    var s = document.createElement('script');
+    s.onload = function () {};
+    s.onerror = next;
+    s.src = urls[i++] + '?t=' + Date.now();
+    document.head.appendChild(s);
+  }
+  next();
+})();
+</script>
+</body>
+</html>

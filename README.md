@@ -4,16 +4,67 @@ Scratch Splatoon X/T 向けの避難先として、TurboWarpクラウド互換�
 クラウド変数サーバーを自前で立てるための試作。依存なしNode
 （`server.js` 1ファイル）で、Render無料枠にそのままデプロイできる形にしてある。
 
-- `server.js` — WebSocketクラウドサーバー＋プレイヤーページ配信
-- `player.html` — 軽量プレイヤー（TurboWarp scaffolding CDN読み込み、
-  接続先は同一オリジンの自前サーバー）
+- `server.js` — WebSocketクラウドサーバー＋プレイヤー配信
+  （`/player.js`・`/bookmarklet.txt` はCORS許可付きで配信）
+- `player.js` — ブックマークレット本体。現在のページをTurboWarp風
+  プレイヤーUIに置き換える（見た目はTurboWarpプレイヤーページを参照して
+  自前コードで再現。コード・画像・ロゴは不使用、ロゴは文字代替）。
+  エンジンはTurboWarp scaffolding 0.4.0をCDN（unpkg→jsDelivr）から読む
+- `bookmarklet.txt` — 短いローダー。ミラーを順に試して `player.js` を読む
+- `player.html` / `index.html` — 直接開いた場合も同じ `player.js` を読む入口
 - `render.yaml` — Render Blueprint設定
 - `package.json` — startスクリプトとNodeバージョン
 - `test.js` — ローカル検証（`node test.js`）
 
-公式Scratch / TurboWarp の部屋とは別部屋になる。参加者はこのサーバーの
-URLを開いて、プロジェクトID（既定 `925098639` = Xマッチ）とユーザー名を
-入れて接続する。
+## ブックマークレット版（本命の使い方）
+
+クラウド接続先は既定で **TurboWarp公式**
+（`wss://clouddata.turbowarp.org`）なので、通常はTurboWarpの部屋に
+そのまま入れる。自前サーバー（このRender）やカスタムURLにも
+Settings から切り替えられる（避難先用。その場合は別部屋になる）。
+
+### 登録手順（コピペ全手順）
+
+1. `bookmarklet.txt` の中身を全部コピーする
+   （https://sct-cloud-render.onrender.com/bookmarklet.txt でも取得できる）
+2. ブラウザで適当なページを `Ctrl+D` でブックマークする
+3. そのブックマークを右クリック→「編集」
+4. URL欄を、コピーした内容（`javascript:` から始まる1行）に置き換えて保存
+5. 適当なWebページ（緩いサイト）を開いた状態で、そのブックマークをクリック
+6. ページがプレイヤー画面に置き換わる。「▶ 開始」でプロジェクト
+   （既定 `925098639` = Xマッチ）が読み込まれる
+7. 設定変更は上部メニューの Settings（FPS・補間・ターボ・高画質ペン・
+   プロジェクトID・ユーザー名・クラウド接続先）
+8. 戻るときはページを再読み込みする
+
+### ミラー構成
+
+ローダーは次の順に `player.js` の読み込みを試し、失敗・タイムアウト
+（12秒）で次へ進む。全滅したら理由をalertで表示する。
+
+1. `https://sct-cloud-render.onrender.com/player.js`（Render）
+2. `https://cdn.jsdelivr.net/gh/nek0azi3311/sct-cloud-render@main/player.js`
+   （jsDelivr経由でGitHubリポジトリを配信。反映に遅延する場合がある）
+3. `https://nek0azi3311.github.io/sct-cloud-render/player.js`
+   （GitHub Pages。有効化されている場合のみ。GitHubはフィルタで
+   開けない人が多いので優先度は最後）
+
+本体を外部読み込みにしているので、更新はサーバー側を直すだけで
+全員に反映され、ブックマークの貼り直しは不要。
+
+### ブックマークレット版の制限
+
+- CSPの厳しいサイト（銀行・Google系など）では外部読み込みが止まり、
+  起動できない。その場合は別のページで押すこと。画面にもその旨が出る。
+- 新規タブ画面や `about:blank` ではブックマークレットは動かない。
+  何か1ページ開いてから押すこと。
+- 設定（localStorage）は起動したサイトごとに分かれる。別のサイトで
+  起動すると設定は引き継がれない。
+- エンジン（scaffolding）は unpkg → jsDelivr の順に読む。プロジェクト
+  取得は Scratch API → TurboWarp trampoline、アセットは
+  assets.scratch.mit.edu、クラウドは接続先次第。このどれかがフィルタで
+  塞がれていると止まる。
+- ユーザー名は自己申告で認証は無い。
 
 ## Renderへのデプロイ手順
 
@@ -125,10 +176,12 @@ node test.js            # 検証（Node 22+ の global WebSocket を使用）
 
 ## 未確認事項
 
-- Renderへの実デプロイ（アカウント登録・無料枠条件・ヘルスチェック設定の
-  有無）は未実施・未確認。
-- ブラウザ実機でのプレイヤーページ動作（scaffolding CDN読み込み、
-  project_token取得、実試合での送受信）は未確認。
+- Renderへはデプロイ済み（https://sct-cloud-render.onrender.com 、
+  無料枠・シンガポール）。帯域はHobby 5GB/月が主な制限で、自前サーバー
+  接続で40人部屋だと約2.8GB/時間の見積もり。ブックマークレット版は
+  既定でTurboWarp公式クラウドに繋ぐため、Render帯域は本体配信分だけ。
+- ブックマークレット版の実ブラウザ動作（任意サイトでの起動、CSPの
+  通り具合、実試合での送受信）は未確認。
 - 旗押し直しでゲーム側プレイヤーIDが変わる場合は、未所有IDへの切替として
   許可される想定だが、実機未確認。
 - `☁ Records` / `☁ LatestVersion` はゲーム仕様上、接続した誰でも

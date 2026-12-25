@@ -1,0 +1,450 @@
+/* player.js ― ブックマークレット版 軽量TurboWarp風プレイヤー本体。
+ *
+ * ブックマークレット（bookmarklet.txt のローダー）から読み込まれ、
+ * 現在のページをプレイヤーUIに置き換える。直接開いた player.html からも
+ * 同じ本体を読み込む。
+ *
+ * 見た目は TurboWarp のプレイヤーページ（赤いメニューバー、ステージ上の
+ * 旗/停止/全画面、Advanced Settings 風の設定モーダル）を参照して
+ * 自前コードで再現したもの。TurboWarp のコード・画像・ロゴは使っていない
+ * （ロゴは文字ベースの "SCT" 代替）。
+ *
+ * 中身は TurboWarp scaffolding 0.4.0（MPL-2.0）を CDN から読み込むだけの
+ * 軽量構成。エディタや React 一式は積まない。
+ *
+ * クラウド接続先は既定で TurboWarp 公式（wss://clouddata.turbowarp.org）。
+ * 自前サーバー（Render）やカスタムURLにも切り替えられる。
+ * 設定は localStorage に保存するが、保存先は起動したサイト（オリジン）ごと
+ * に分かれるため、別のサイトで起動すると設定は引き継がれない。
+ */
+(function () {
+  'use strict';
+  if (window.__sctPlayerLoaded) return;
+  window.__sctPlayerLoaded = true;
+
+  var DEFAULT_PID = '925098639';
+  var CLOUD_TW = 'wss://clouddata.turbowarp.org';
+  var CLOUD_OWN = 'wss://sct-cloud-render.onrender.com';
+  var SCAFFOLDING_URLS = [
+    'https://unpkg.com/@turbowarp/scaffolding@0.4.0/dist/scaffolding-min.js',
+    'https://cdn.jsdelivr.net/npm/@turbowarp/scaffolding@0.4.0/dist/scaffolding-min.js'
+  ];
+  var STORE_KEY = 'sct-player-settings-v1';
+
+  /* ---------- 設定の読み書き ---------- */
+  function loadSettings() {
+    var s = {
+      pid: '', username: '', cloud: 'turbowarp', customUrl: '',
+      fps: 30, interpolation: false, turbo: false, hqpen: false
+    };
+    try {
+      var raw = localStorage.getItem(STORE_KEY);
+      if (raw) {
+        var parsed = JSON.parse(raw);
+        for (var k in s) if (parsed[k] !== undefined) s[k] = parsed[k];
+      }
+    } catch (e) { /* localStorage不可でも続行 */ }
+    return s;
+  }
+  function saveSettings(s) {
+    try { localStorage.setItem(STORE_KEY, JSON.stringify(s)); } catch (e) { /* 保存できなくても続行 */ }
+  }
+  var settings = loadSettings();
+
+  /* プロジェクトID推測: URLクエリ ?id= / ?pid=、Scratch/TurboWarp風パス */
+  function guessPid() {
+    try {
+      var q = new URLSearchParams(location.search);
+      var fromQuery = q.get('id') || q.get('pid') || q.get('project_id');
+      if (fromQuery && /^\d+$/.test(fromQuery)) return fromQuery;
+      var m = location.pathname.match(/projects\/(\d+)/) || location.pathname.match(/^\/(\d+)\/?$/);
+      if (m) return m[1];
+    } catch (e) { /* 推測失敗は既定値へ */ }
+    return '';
+  }
+  if (!settings.pid) settings.pid = guessPid() || DEFAULT_PID;
+  if (!settings.username) {
+    settings.username = 'player' + Math.floor(1000 + Math.random() * 9000);
+  }
+
+  /* ---------- UI構築（TurboWarp風レイアウトを自前CSSで再現） ---------- */
+  var css = [
+    '#sct-root{position:fixed;inset:0;z-index:2147483647;background:#e9f1fc;color:#575e75;',
+    'font-family:"Helvetica Neue",Helvetica,Arial,sans-serif;display:flex;flex-direction:column;overflow:auto}',
+    '#sct-root *{box-sizing:border-box}',
+    /* 赤いメニューバー */
+    '#sct-menubar{background:#ff4c4c;color:#fff;display:flex;align-items:center;gap:4px;',
+    'padding:0 12px;height:48px;flex:0 0 auto;box-shadow:0 1px 4px rgba(0,0,0,.2)}',
+    '#sct-logo{font-weight:800;font-size:20px;letter-spacing:.5px;margin-right:14px;white-space:nowrap}',
+    '#sct-logo small{font-weight:400;font-size:11px;opacity:.85;margin-left:6px}',
+    '.sct-menu{background:none;border:0;color:#fff;font-size:14px;padding:8px 10px;border-radius:6px;cursor:pointer}',
+    '.sct-menu:hover{background:rgba(255,255,255,.18)}',
+    '#sct-title{margin-left:auto;font-size:14px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:40vw}',
+    '#sct-seeinside{background:rgba(255,255,255,.2);border:0;color:#fff;font-size:13px;font-weight:600;',
+    'padding:7px 14px;border-radius:8px;cursor:pointer;margin-left:12px;white-space:nowrap}',
+    '#sct-seeinside:hover{background:rgba(255,255,255,.32)}',
+    /* 本体 */
+    '#sct-main{flex:1 1 auto;display:flex;flex-direction:column;align-items:center;padding:18px 12px 28px}',
+    '#sct-stagewrap{width:min(960px,96vw)}',
+    /* ステージ上部コントロール行（旗・停止・ターボ表示・全画面） */
+    '#sct-controls{display:flex;align-items:center;gap:10px;padding:4px 2px 8px}',
+    '.sct-ctrl{background:none;border:0;cursor:pointer;padding:4px;border-radius:6px;line-height:0}',
+    '.sct-ctrl:hover{background:rgba(87,94,117,.12)}',
+    '.sct-ctrl:disabled{opacity:.35;cursor:default}',
+    '#sct-turbo-ind{color:#ff8c1a;font-weight:700;font-size:13px;display:none}',
+    '#sct-cloudbadge{margin-left:auto;font-size:12px;color:#575e75;display:flex;align-items:center;gap:6px}',
+    '#sct-clouddot{width:10px;height:10px;border-radius:50%;background:#b8c0d4;display:inline-block}',
+    '#sct-clouddot.ok{background:#4cbf56}#sct-clouddot.err{background:#ff4c4c}#sct-clouddot.wait{background:#ffbf00}',
+    /* ステージ */
+    '#sct-stage{position:relative;width:100%;aspect-ratio:4/3;background:#fff;border:1px solid #d9e2f2;',
+    'border-radius:10px;overflow:hidden;box-shadow:0 2px 10px rgba(87,94,117,.15)}',
+    '#sct-stage canvas{display:block;margin:0 auto}',
+    '#sct-overlay{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;',
+    'gap:14px;background:rgba(255,255,255,.92);text-align:center;padding:20px;z-index:5}',
+    '#sct-overlay .big{font-size:18px;font-weight:700;color:#575e75}',
+    '#sct-overlay .sub{font-size:13px;color:#8a93ad;max-width:520px;line-height:1.6}',
+    '#sct-startbtn{background:#4cbf56;color:#fff;border:0;font-size:16px;font-weight:700;',
+    'padding:12px 34px;border-radius:10px;cursor:pointer;box-shadow:0 2px 6px rgba(76,191,86,.4)}',
+    '#sct-startbtn:hover{background:#43a94c}',
+    /* ステージ下の情報行 */
+    '#sct-inforow{display:flex;flex-wrap:wrap;gap:8px 18px;align-items:center;padding:10px 2px 0;font-size:13px}',
+    '#sct-status{color:#4c97ff;font-weight:600}',
+    '#sct-note{color:#8a93ad;font-size:12px}',
+    /* 設定モーダル（Advanced Settings風） */
+    '#sct-modal-bg{position:fixed;inset:0;background:rgba(0,0,0,.45);z-index:2147483647;display:none;',
+    'align-items:flex-start;justify-content:center;overflow:auto;padding:36px 12px}',
+    '#sct-modal{background:#fff;border-radius:12px;width:min(560px,94vw);box-shadow:0 8px 32px rgba(0,0,0,.3);overflow:hidden}',
+    '#sct-modal-head{background:#ff4c4c;color:#fff;padding:14px 20px;display:flex;align-items:center}',
+    '#sct-modal-head .t{font-size:17px;font-weight:700}',
+    '#sct-modal-close{margin-left:auto;background:none;border:0;color:#fff;font-size:20px;cursor:pointer;line-height:1}',
+    '#sct-modal-body{padding:16px 20px 20px;max-height:72vh;overflow:auto}',
+    '.sct-section{font-size:13px;font-weight:800;color:#ff4c4c;text-transform:uppercase;letter-spacing:.6px;margin:16px 0 8px}',
+    '.sct-section:first-child{margin-top:0}',
+    '.sct-row{display:flex;align-items:center;gap:10px;padding:7px 0;border-bottom:1px solid #eef2fa;font-size:14px}',
+    '.sct-row label{flex:1 1 auto}',
+    '.sct-row .desc{display:block;font-size:12px;color:#8a93ad;margin-top:2px}',
+    '.sct-row input[type=text],.sct-row input[type=number],.sct-row select{padding:6px 8px;border:1px solid #c3cfe6;',
+    'border-radius:6px;font-size:14px;color:#575e75;background:#fff}',
+    '.sct-switch{position:relative;width:44px;height:24px;flex:0 0 auto}',
+    '.sct-switch input{opacity:0;width:100%;height:100%;position:absolute;margin:0;cursor:pointer;z-index:2}',
+    '.sct-switch .track{position:absolute;inset:0;background:#c3cfe6;border-radius:12px;transition:background .15s}',
+    '.sct-switch .track:after{content:"";position:absolute;top:3px;left:3px;width:18px;height:18px;border-radius:50%;',
+    'background:#fff;transition:left .15s;box-shadow:0 1px 3px rgba(0,0,0,.25)}',
+    '.sct-switch input:checked + .track{background:#4cbf56}',
+    '.sct-switch input:checked + .track:after{left:23px}',
+    '#sct-modal-foot{padding:12px 20px;border-top:1px solid #eef2fa;display:flex;gap:10px;align-items:center}',
+    '#sct-apply{background:#4c97ff;color:#fff;border:0;font-weight:700;font-size:14px;padding:9px 22px;border-radius:8px;cursor:pointer}',
+    '#sct-apply:hover{background:#3d84e0}',
+    '#sct-modal-note{font-size:12px;color:#8a93ad;line-height:1.5}'
+  ].join('\n');
+
+  function flagSvg() {
+    return '<svg width="26" height="26" viewBox="0 0 24 24" aria-label="旗"><path d="M5 21V4" stroke="#45993d" stroke-width="2.4" stroke-linecap="round"/><path d="M5 4c4-2.2 7 2 12 0v8c-5 2-8-2.2-12 0z" fill="#4cbf56"/></svg>';
+  }
+  function stopSvg() {
+    return '<svg width="24" height="24" viewBox="0 0 24 24" aria-label="停止"><path d="M8 3h8l5 5v8l-5 5H8l-5-5V8z" fill="#ec5959"/></svg>';
+  }
+  function fullscreenSvg() {
+    return '<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#575e75" stroke-width="2.4" stroke-linecap="round"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg>';
+  }
+
+  var root = document.createElement('div');
+  root.id = 'sct-root';
+  root.innerHTML =
+    '<style>' + css + '</style>' +
+    '<div id="sct-menubar">' +
+      '<div id="sct-logo">SCT<small>light player</small></div>' +
+      '<button class="sct-menu" data-menu="file">File</button>' +
+      '<button class="sct-menu" data-menu="edit">Edit</button>' +
+      '<button class="sct-menu" data-menu="settings">Settings</button>' +
+      '<div id="sct-title">プロジェクト ' + settings.pid + '</div>' +
+      '<button id="sct-seeinside">See inside</button>' +
+    '</div>' +
+    '<div id="sct-main"><div id="sct-stagewrap">' +
+      '<div id="sct-controls">' +
+        '<button class="sct-ctrl" id="sct-flag" title="旗をクリック" disabled>' + flagSvg() + '</button>' +
+        '<button class="sct-ctrl" id="sct-stop" title="停止" disabled>' + stopSvg() + '</button>' +
+        '<span id="sct-turbo-ind">⚡ Turbo Mode</span>' +
+        '<span id="sct-cloudbadge"><span id="sct-clouddot"></span><span id="sct-cloudtext">クラウド未接続</span></span>' +
+        '<button class="sct-ctrl" id="sct-fullscreen" title="全画面">' + fullscreenSvg() + '</button>' +
+      '</div>' +
+      '<div id="sct-stage">' +
+        '<div id="sct-overlay">' +
+          '<div class="big" id="sct-overlay-title">読み込み準備完了</div>' +
+          '<div class="sub" id="sct-overlay-sub">プロジェクトID ' + settings.pid + ' / ユーザー名 ' + settings.username + '<br>' +
+          '設定は右上の Settings から変更できます。</div>' +
+          '<button id="sct-startbtn">▶ 開始</button>' +
+        '</div>' +
+      '</div>' +
+      '<div id="sct-inforow">' +
+        '<span id="sct-status">待機中</span>' +
+        '<span id="sct-note">設定はこのサイト（' + location.hostname + '）にだけ保存されます。別のサイトで起動すると引き継がれません。戻るときはページを再読み込みしてください。</span>' +
+      '</div>' +
+    '</div></div>' +
+    '<div id="sct-modal-bg"><div id="sct-modal">' +
+      '<div id="sct-modal-head"><span class="t">Advanced Settings</span>' +
+      '<button id="sct-modal-close" title="閉じる">×</button></div>' +
+      '<div id="sct-modal-body">' +
+        '<div class="sct-section">Featured</div>' +
+        '<div class="sct-row"><label>Custom FPS<span class="desc">プロジェクトの実行速度（既定30）</span></label>' +
+          '<input type="number" id="sct-set-fps" min="1" max="250" step="1" style="width:80px"></div>' +
+        '<div class="sct-row"><label>Interpolation<span class="desc">フレーム間の動きを滑らかにする</span></label>' +
+          '<span class="sct-switch"><input type="checkbox" id="sct-set-interp"><span class="track"></span></span></div>' +
+        '<div class="sct-row"><label>Turbo Mode<span class="desc">画面更新なしでスクリプトを回す</span></label>' +
+          '<span class="sct-switch"><input type="checkbox" id="sct-set-turbo"><span class="track"></span></span></div>' +
+        '<div class="sct-row"><label>High Quality Pen<span class="desc">ペンを画面解像度で描く</span></label>' +
+          '<span class="sct-switch"><input type="checkbox" id="sct-set-hqpen"><span class="track"></span></span></div>' +
+        '<div class="sct-section">Project</div>' +
+        '<div class="sct-row"><label>プロジェクトID<span class="desc">Scratchのプロジェクト番号</span></label>' +
+          '<input type="text" id="sct-set-pid" inputmode="numeric" style="width:140px"></div>' +
+        '<div class="sct-row"><label>ユーザー名<span class="desc">英数字・-・_ のみ20文字以内。自己申告で認証はありません</span></label>' +
+          '<input type="text" id="sct-set-username" maxlength="20" style="width:160px"></div>' +
+        '<div class="sct-section">Cloud Variables</div>' +
+        '<div class="sct-row"><label>クラウド接続先<span class="desc">TurboWarp公式が既定。自前サーバーは避難先</span></label>' +
+          '<select id="sct-set-cloud">' +
+            '<option value="turbowarp">TurboWarp公式</option>' +
+            '<option value="own">自前サーバー (Render)</option>' +
+            '<option value="custom">カスタムURL</option>' +
+          '</select></div>' +
+        '<div class="sct-row" id="sct-custom-row"><label>カスタムURL<span class="desc">wss:// から始まるWebSocket URL</span></label>' +
+          '<input type="text" id="sct-set-custom" placeholder="wss://example.com" style="width:220px"></div>' +
+      '</div>' +
+      '<div id="sct-modal-foot"><button id="sct-apply">適用して開始</button>' +
+      '<span id="sct-modal-note">FPS・補間・ターボ・高画質ペンは実行中でも反映されます。プロジェクトID・ユーザー名・接続先の変更は再開始が必要です。</span></div>' +
+    '</div></div>';
+
+  document.documentElement.appendChild(root);
+  document.body.style.overflow = 'hidden';
+
+  function $(id) { return document.getElementById(id); }
+  var statusEl = $('sct-status'), cloudDot = $('sct-clouddot'), cloudText = $('sct-cloudtext');
+  var overlay = $('sct-overlay'), overlayTitle = $('sct-overlay-title'), overlaySub = $('sct-overlay-sub');
+  var flagBtn = $('sct-flag'), stopBtn = $('sct-stop'), startBtn = $('sct-startbtn');
+
+  function setStatus(t) { statusEl.textContent = t; }
+  function setCloud(state, text) {
+    cloudDot.className = state || '';
+    cloudDot.id = 'sct-clouddot';
+    cloudText.textContent = text;
+  }
+  function showOverlay(title, sub, showStart) {
+    overlay.style.display = 'flex';
+    overlayTitle.textContent = title;
+    overlaySub.innerHTML = sub;
+    startBtn.style.display = showStart ? '' : 'none';
+  }
+  function hideOverlay() { overlay.style.display = 'none'; }
+
+  /* ---------- 設定モーダル ---------- */
+  var modalBg = $('sct-modal-bg');
+  function syncModalFromSettings() {
+    $('sct-set-fps').value = settings.fps;
+    $('sct-set-interp').checked = !!settings.interpolation;
+    $('sct-set-turbo').checked = !!settings.turbo;
+    $('sct-set-hqpen').checked = !!settings.hqpen;
+    $('sct-set-pid').value = settings.pid;
+    $('sct-set-username').value = settings.username;
+    $('sct-set-cloud').value = settings.cloud;
+    $('sct-set-custom').value = settings.customUrl;
+    $('sct-custom-row').style.display = settings.cloud === 'custom' ? '' : 'none';
+  }
+  function openModal() { syncModalFromSettings(); modalBg.style.display = 'flex'; }
+  function closeModal() { modalBg.style.display = 'none'; }
+  $('sct-modal-close').onclick = closeModal;
+  modalBg.addEventListener('click', function (e) { if (e.target === modalBg) closeModal(); });
+  $('sct-set-cloud').onchange = function () {
+    $('sct-custom-row').style.display = this.value === 'custom' ? '' : 'none';
+  };
+  Array.prototype.forEach.call(root.querySelectorAll('.sct-menu'), function (btn) {
+    btn.onclick = function () {
+      if (btn.getAttribute('data-menu') === 'settings' || btn.getAttribute('data-menu') === 'edit') openModal();
+      else setStatus('軽量版では File メニューはありません（Settings から設定できます）');
+    };
+  });
+  $('sct-seeinside').onclick = function () {
+    window.open('https://scratch.mit.edu/projects/' + encodeURIComponent(settings.pid) + '/editor', '_blank');
+  };
+  $('sct-fullscreen').onclick = function () {
+    var el = $('sct-stage');
+    if (document.fullscreenElement) document.exitFullscreen();
+    else if (el.requestFullscreen) el.requestFullscreen();
+  };
+
+  /* ---------- scaffolding 読み込み（unpkg → jsDelivr） ---------- */
+  function loadScript(url, timeoutMs) {
+    return new Promise(function (resolve, reject) {
+      var done = false;
+      var script = document.createElement('script');
+      var timer = setTimeout(function () {
+        if (!done) { done = true; script.remove(); reject(new Error('timeout')); }
+      }, timeoutMs);
+      script.onload = function () { if (!done) { done = true; clearTimeout(timer); resolve(); } };
+      script.onerror = function () { if (!done) { done = true; clearTimeout(timer); reject(new Error('load error')); } };
+      script.src = url;
+      document.head.appendChild(script);
+    });
+  }
+  async function loadScaffolding() {
+    if (typeof window.Scaffolding !== 'undefined') return;
+    var errors = [];
+    for (var i = 0; i < SCAFFOLDING_URLS.length; i++) {
+      try {
+        await loadScript(SCAFFOLDING_URLS[i], 15000);
+        if (typeof window.Scaffolding !== 'undefined') return;
+        errors.push(SCAFFOLDING_URLS[i] + ': 読み込めたがScaffoldingが無い');
+      } catch (e) {
+        errors.push(SCAFFOLDING_URLS[i] + ': ' + e.message);
+      }
+    }
+    throw new Error('エンジン読み込み失敗\n' + errors.join('\n'));
+  }
+
+  /* ---------- プロジェクト取得（player.html と同じ方式） ---------- */
+  async function fetchProject(pid) {
+    var token = null, title = '';
+    var metaUrls = [
+      'https://api.scratch.mit.edu/projects/' + pid,
+      'https://trampoline.turbowarp.org/api/projects/' + pid
+    ];
+    for (var i = 0; i < metaUrls.length && !token; i++) {
+      try {
+        var metaRes = await fetch(metaUrls[i]);
+        if (metaRes.ok) {
+          var meta = await metaRes.json();
+          token = meta.project_token || null;
+          if (meta.title) title = meta.title;
+        }
+      } catch (e) { /* 次の候補へ */ }
+    }
+    if (!token) throw new Error('project_tokenを取得できませんでした（非公開・存在しない・通信ブロックの可能性）');
+    var url = 'https://projects.scratch.mit.edu/' + pid + '?token=' + encodeURIComponent(token);
+    var projectRes = await fetch(url);
+    if (!projectRes.ok) throw new Error('プロジェクト取得失敗 HTTP ' + projectRes.status);
+    var data = await projectRes.arrayBuffer();
+    var head = new TextDecoder().decode(data.slice(0, 16)).trimStart();
+    if (head.charAt(0) === '<') throw new Error('プロジェクトの代わりにXML/HTMLが返りました（token期限切れ・取得拒否の可能性）');
+    return { data: data, title: title };
+  }
+
+  function cloudUrl() {
+    if (settings.cloud === 'own') return CLOUD_OWN;
+    if (settings.cloud === 'custom') return settings.customUrl.trim();
+    return CLOUD_TW;
+  }
+
+  /* ---------- 実行 ---------- */
+  var sc = null, running = false;
+
+  function applyRuntimeSettings() {
+    $('sct-turbo-ind').style.display = settings.turbo ? '' : 'none';
+    if (!sc) return;
+    try { sc.vm.setFramerate(Number(settings.fps) || 30); } catch (e) { /* 未対応でも続行 */ }
+    try { sc.vm.setInterpolation(!!settings.interpolation); } catch (e) { /* 同上 */ }
+    try { sc.vm.setTurboMode(!!settings.turbo); } catch (e) { /* 同上 */ }
+    try {
+      if (sc.renderer && sc.renderer.setUseHighQualityRender) {
+        sc.renderer.setUseHighQualityRender(!!settings.hqpen);
+      }
+    } catch (e) { /* 同上 */ }
+  }
+
+  async function start() {
+    if (running) return;
+    if (!/^\d+$/.test(settings.pid)) { setStatus('プロジェクトIDが不正です'); openModal(); return; }
+    if (!/^[A-Za-z0-9_-]{1,20}$/.test(settings.username)) {
+      setStatus('ユーザー名は英数字・-・_ のみ、20文字以内で入れてください');
+      openModal(); return;
+    }
+    if (settings.cloud === 'custom' && !/^wss?:\/\//.test(settings.customUrl.trim())) {
+      setStatus('カスタムURLは wss:// から始めてください');
+      openModal(); return;
+    }
+    running = true;
+    startBtn.disabled = true;
+    try {
+      showOverlay('エンジン読み込み中…', 'TurboWarp scaffolding をCDNから読み込んでいます。', false);
+      setStatus('エンジン読み込み中…');
+      await loadScaffolding();
+
+      showOverlay('プロジェクト取得中…', 'プロジェクトID ' + settings.pid + ' を取得しています。', false);
+      setStatus('プロジェクト取得中…');
+      var proj = await fetchProject(settings.pid);
+      if (proj.title) $('sct-title').textContent = proj.title;
+
+      if (sc) {
+        try { sc.vm.stopAll(); } catch (e) { /* 無視 */ }
+        var old = $('sct-stage').querySelectorAll(':scope > *:not(#sct-overlay)');
+        Array.prototype.forEach.call(old, function (el) { el.remove(); });
+      }
+      sc = new window.Scaffolding.Scaffolding();
+      sc.width = 480; sc.height = 360; sc.resizeMode = 'preserve-ratio';
+      sc.editableLists = false; sc.shouldConnectPeripherals = false;
+      sc.setup();
+      sc.appendTo($('sct-stage'));
+      var AT = sc.storage.AssetType;
+      sc.storage.addWebStore([AT.ImageVector, AT.ImageBitmap, AT.Sound],
+        function (a) { return 'https://assets.scratch.mit.edu/internalapi/asset/' + a.assetId + '.' + a.dataFormat + '/get/'; });
+      sc.setUsername(settings.username);
+
+      var received = 0;
+      var cloud = new window.Scaffolding.CloudVariables.WebSocketProvider(cloudUrl(), settings.pid);
+      var origOpen = cloud.onopen.bind(cloud);
+      var origClose = cloud.onclose.bind(cloud);
+      var origError = cloud.onerror.bind(cloud);
+      var origMessage = cloud.onmessage.bind(cloud);
+      setCloud('wait', 'クラウド接続中…');
+      cloud.onopen = function () { setCloud('ok', 'クラウド接続OK 受信' + received); origOpen(); };
+      cloud.onmessage = function (e) {
+        received += String(e.data).split('\n').filter(Boolean).length;
+        setCloud('ok', 'クラウド接続OK 受信' + received);
+        origMessage(e);
+      };
+      cloud.onerror = function (e) { setCloud('err', 'クラウド接続エラー'); origError(e); };
+      cloud.onclose = function (e) {
+        setCloud('err', 'クラウド切断 code=' + (e ? e.code : '?') + ' 受信' + received);
+        origClose(e);
+      };
+      sc.addCloudProvider(cloud);
+
+      showOverlay('読み込み中…', 'プロジェクトを展開しています。', false);
+      setStatus('読み込み中…');
+      await sc.loadProject(proj.data);
+      applyRuntimeSettings();
+      sc.start();
+      hideOverlay();
+      flagBtn.disabled = false;
+      stopBtn.disabled = false;
+      flagBtn.onclick = function () { sc.vm.greenFlag(); };
+      stopBtn.onclick = function () { sc.vm.stopAll(); };
+      setStatus('開始（クラウド接続待ち）');
+    } catch (e) {
+      var msg = e && e.message ? e.message : String(e);
+      showOverlay('読み込みに失敗しました',
+        msg.replace(/\n/g, '<br>') +
+        '<br><br>このサイトのセキュリティ設定（CSP）で外部読み込みが止められている可能性があります。' +
+        'その場合は別のページ（緩いサイト）を開いて、そこでブックマークを押してください。', true);
+      setStatus('失敗: ' + msg.split('\n')[0]);
+      setCloud('err', 'クラウド未接続');
+    } finally {
+      running = false;
+      startBtn.disabled = false;
+    }
+  }
+
+  startBtn.onclick = start;
+  $('sct-apply').onclick = function () {
+    settings.fps = Math.min(250, Math.max(1, Number($('sct-set-fps').value) || 30));
+    settings.interpolation = $('sct-set-interp').checked;
+    settings.turbo = $('sct-set-turbo').checked;
+    settings.hqpen = $('sct-set-hqpen').checked;
+    settings.pid = $('sct-set-pid').value.trim();
+    settings.username = $('sct-set-username').value.trim();
+    settings.cloud = $('sct-set-cloud').value;
+    settings.customUrl = $('sct-set-custom').value.trim();
+    saveSettings(settings);
+    $('sct-title').textContent = 'プロジェクト ' + settings.pid;
+    applyRuntimeSettings();
+    closeModal();
+    start();
+  };
+})();
