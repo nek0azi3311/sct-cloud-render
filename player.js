@@ -329,8 +329,14 @@
       '<button id="sct-popup-ok">OK</button>' +
     '</div></div>';
 
+  /* framesetページ（阿部寛HP等）ではbodyがframesetでレイアウトが崩れるため、
+     framesetを通常のbodyに差し替えてから載せる。再読み込みで元に戻る。 */
+  if (document.body && document.body.tagName === 'FRAMESET') {
+    var newBody = document.createElement('body');
+    document.documentElement.replaceChild(newBody, document.body);
+  }
   document.documentElement.appendChild(root);
-  document.body.style.overflow = 'hidden';
+  if (document.body) document.body.style.overflow = 'hidden';
   /* 軽量モード用: 元ページ（body直下）の描画・アニメーションを止める。
      rootはdocumentElement直下なので対象外。トグルOFFで即復帰する。 */
   var hostHideStyle = document.createElement('style');
