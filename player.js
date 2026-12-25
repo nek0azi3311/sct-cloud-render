@@ -35,7 +35,7 @@
   function loadSettings() {
     var s = {
       pid: '', username: '', cloud: 'turbowarp', customUrl: '',
-      fps: 30, interpolation: false, turbo: false, hqpen: false
+      fps: 30, interpolation: false, turbo: false, hqpen: false, large: false
     };
     try {
       var raw = localStorage.getItem(STORE_KEY);
@@ -70,7 +70,7 @@
   /* ---------- UI構築（TurboWarp風レイアウトを自前CSSで再現） ---------- */
   var css = [
     '#sct-root{position:fixed;inset:0;z-index:2147483647;background:#e9f1fc;color:#575e75;',
-    'font-family:"Helvetica Neue",Helvetica,Arial,sans-serif;display:flex;flex-direction:column;overflow:auto}',
+    'font-family:"Helvetica Neue",Helvetica,Arial,sans-serif;display:flex;flex-direction:column;overflow:hidden}',
     '#sct-root *{box-sizing:border-box}',
     /* 赤いメニューバー */
     '#sct-menubar{background:#ff4c4c;color:#fff;display:flex;align-items:center;gap:4px;',
@@ -84,8 +84,15 @@
     'padding:7px 14px;border-radius:8px;cursor:pointer;margin-left:12px;white-space:nowrap}',
     '#sct-seeinside:hover{background:rgba(255,255,255,.32)}',
     /* 本体 */
-    '#sct-main{flex:1 1 auto;display:flex;flex-direction:column;align-items:center;padding:18px 12px 28px}',
-    '#sct-stagewrap{width:min(960px,96vw)}',
+    '#sct-main{flex:1 1 auto;min-height:0;display:flex;flex-direction:column;align-items:center;justify-content:center;padding:10px 12px 12px}',
+    /* 小画面: 640px上限。縦が足りない窓では高さ基準で縮め、スクロールさせない */
+    '#sct-stagewrap{width:min(640px,94vw,calc((100dvh - 205px)*4/3))}',
+    /* 大画面: Fullscreen APIは使わず、ブラウザ表示領域いっぱい（スクロールなし） */
+    '#sct-root.sct-large #sct-menubar{display:none}',
+    '#sct-root.sct-large #sct-main{padding:0 6px 6px}',
+    '#sct-root.sct-large #sct-stagewrap{width:min(99vw,calc((100dvh - 52px)*4/3))}',
+    '#sct-root.sct-large #sct-inforow{display:none}',
+    '#sct-root.sct-large #sct-controls{padding:2px 2px 4px}',
     /* ステージ上部コントロール行（旗・停止・ターボ表示・全画面） */
     '#sct-controls{display:flex;align-items:center;gap:10px;padding:4px 2px 8px}',
     '.sct-ctrl{background:none;border:0;cursor:pointer;padding:4px;border-radius:6px;line-height:0}',
@@ -166,7 +173,7 @@
         '<button class="sct-ctrl" id="sct-stop" title="停止" disabled>' + stopSvg() + '</button>' +
         '<span id="sct-turbo-ind">⚡ Turbo Mode</span>' +
         '<span id="sct-cloudbadge"><span id="sct-clouddot"></span><span id="sct-cloudtext">クラウド未接続</span></span>' +
-        '<button class="sct-ctrl" id="sct-fullscreen" title="全画面">' + fullscreenSvg() + '</button>' +
+        '<button class="sct-ctrl" id="sct-fullscreen" title="大画面（ブラウザ内）／小画面">' + fullscreenSvg() + '</button>' +
       '</div>' +
       '<div id="sct-stage">' +
         '<div id="sct-overlay">' +
@@ -264,11 +271,22 @@
   $('sct-seeinside').onclick = function () {
     window.open('https://scratch.mit.edu/projects/' + encodeURIComponent(settings.pid) + '/editor', '_blank');
   };
+  /* 大画面は Fullscreen API を使わず、ブラウザ表示領域いっぱいに広げるだけ。
+     Esc でも小画面に戻る。選択は設定として保存する。 */
+  function applyLarge() { root.classList.toggle('sct-large', !!settings.large); }
+  applyLarge();
   $('sct-fullscreen').onclick = function () {
-    var el = $('sct-stage');
-    if (document.fullscreenElement) document.exitFullscreen();
-    else if (el.requestFullscreen) el.requestFullscreen();
+    settings.large = !settings.large;
+    saveSettings(settings);
+    applyLarge();
   };
+  document.addEventListener('keydown', function (e) {
+    if (e.key === 'Escape' && settings.large) {
+      settings.large = false;
+      saveSettings(settings);
+      applyLarge();
+    }
+  });
 
   /* ---------- scaffolding 読み込み（unpkg → jsDelivr） ---------- */
   function loadScript(url, timeoutMs) {
