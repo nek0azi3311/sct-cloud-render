@@ -120,7 +120,7 @@
     /* ステージ */
     '#sct-stage{position:relative;width:100%;aspect-ratio:4/3;background:var(--sct-panel);border:1px solid var(--sct-border);',
     'border-radius:10px;overflow:hidden;box-shadow:0 2px 10px rgba(87,94,117,.15)}',
-    '#sct-stage canvas{display:block;margin:0 auto}',
+    '#sct-stage canvas{display:block;margin:0 auto;width:100%!important;height:100%!important}',
     '#sct-overlay{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;',
     'gap:14px;background:var(--sct-overlay);text-align:center;padding:20px;z-index:5}',
     '#sct-overlay .big{font-size:18px;font-weight:700;color:var(--sct-text)}',
@@ -420,8 +420,26 @@
   };
   /* 大画面は Fullscreen API を使わず、ブラウザ表示領域いっぱいに広げるだけ。
      Esc でも小画面に戻る。選択は設定として保存する。 */
-  function applyLarge() { root.classList.toggle('sct-large', !!settings.large); }
+  function applyLarge() {
+    root.classList.toggle('sct-large', !!settings.large);
+    /* 外枠だけ伸びてcanvasが追従しないと、マウス座標がステージ外まで
+       伸びて射程拡張になる。切替後に必ず再レイアウトしてcanvasを
+       ステージ枠いっぱいに合わせる。 */
+    if (typeof sc !== 'undefined' && sc && typeof sc.relayout === 'function') {
+      requestAnimationFrame(function () { try { sc.relayout(); } catch (e) { /* 無視 */ } });
+    }
+  }
   applyLarge();
+  /* 窓リサイズでもcanvasをステージ枠に追従させる（射程拡張防止） */
+  var resizeTimer = null;
+  window.addEventListener('resize', function () {
+    if (resizeTimer) clearTimeout(resizeTimer);
+    resizeTimer = setTimeout(function () {
+      if (typeof sc !== 'undefined' && sc && typeof sc.relayout === 'function') {
+        try { sc.relayout(); } catch (e) { /* 無視 */ }
+      }
+    }, 120);
+  });
   $('sct-fullscreen').onclick = function () {
     settings.large = !settings.large;
     saveSettings(settings);
