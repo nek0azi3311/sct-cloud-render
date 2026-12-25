@@ -247,15 +247,15 @@
         '<div class="sct-row"><label>高画質ペン<span class="desc">ペンを画面解像度で描く</span></label>' +
           '<span class="sct-switch"><input type="checkbox" id="sct-set-hqpen"><span class="track"></span></span></div>' +
         '<div class="sct-section">高度な実行設定</div>' +
-        '<div class="sct-row"><label>コンパイラ<span class="desc">スクリプトを高速化する（既定オン）</span></label>' +
+        '<div class="sct-row"><label>コンパイラ<span class="desc">スクリプトを高速化する</span></label>' +
           '<span class="sct-switch"><input type="checkbox" id="sct-set-compiler"><span class="track"></span></span></div>' +
-        '<div class="sct-row"><label>Warpタイマー<span class="desc">「一瞬で実行」の暴走を防ぐ（既定オン）</span></label>' +
+        '<div class="sct-row"><label>Warpタイマー<span class="desc">「一瞬で実行」の暴走を防ぐ</span></label>' +
           '<span class="sct-switch"><input type="checkbox" id="sct-set-warptimer"><span class="track"></span></span></div>' +
         '<div class="sct-row"><label>無制限クローン<span class="desc">クローン上限300を外す</span></label>' +
           '<span class="sct-switch"><input type="checkbox" id="sct-set-infclones"><span class="track"></span></span></div>' +
-        '<div class="sct-row"><label>その他の制限<span class="desc">リスト長などの制限（既定オン）</span></label>' +
+        '<div class="sct-row"><label>その他の制限<span class="desc">リスト長などの制限</span></label>' +
           '<span class="sct-switch"><input type="checkbox" id="sct-set-misclimits"><span class="track"></span></span></div>' +
-        '<div class="sct-row"><label>フェンシング<span class="desc">スプライトを画面内に留める（既定オン）</span></label>' +
+        '<div class="sct-row"><label>フェンシング<span class="desc">スプライトを画面内に留める</span></label>' +
           '<span class="sct-switch"><input type="checkbox" id="sct-set-fencing"><span class="track"></span></span></div>' +
         '<div class="sct-section">見た目</div>' +
         '<div class="sct-row"><label>ダークモード<span class="desc">背景と設定画面を暗くする</span></label>' +
